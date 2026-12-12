@@ -12,8 +12,6 @@
 
 ## v1.0 核心开发任务表
 
-T11 · IN_PROGRESS · Codex · 2026-12-12 15:29 · `feat/T11-protection-review` · 依赖 T10。赛后保护数据补全、截图复核与移除 MVP 豁免。涉及采集、评分、账单、通知、UI、Tauri 及共享契约。
-
 | Task ID | 任务名称 | 归属目录 | 前置依赖 | 状态 | 认领人 | 分支 / Commit | 核心验收标准 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **T00** | PRD 定稿（含 PDF）+ 多 Codex 协作规范搭建 | `docs/`, `AGENTS.md`, `README.md` | 无 | `DONE` | Sal / Antigravity | `main` | 完成 `PRD.md`、`PRD_BRIEF.md`、2 页 PDF、`AGENTS.md`、`TASKS.md`、`STATUS.md` |
@@ -31,6 +29,7 @@ T11 · IN_PROGRESS · Codex · 2026-12-12 15:29 · `feat/T11-protection-review` 
 | **T08** | 单局评分拆解、免死校验与微信群手动发包 | `src/billing/`, `src/scoring/`, `src/shared/`, `src/ui/`, `src/notifier/`, 相关测试与说明 | T03, T04, T05, T06 | `DONE` | Kristian-ssage / Codex | [199c434](https://github.com/yangrenjie728/rift-redpacket-helper/commit/199c4344940d579acb6ca85ba8f169b74f35323c) · 2026-12-12 12:02 | 显示可核对的加扣分与结算原因，桌面与微信群简报同源，支持手动表决、复制与降级。保留 V2 分值和冻结规则，补齐免死、收队和到账校验。 |
 | **T09** | Windows x64 自动构建和单文件离线复盘 | `.github/workflows/`, `scripts/offline.mjs`, `package.json`, 相关说明 | T06B, T08 | `DONE` | Kristian-ssage / Codex | [74577c8](https://github.com/yangrenjie728/rift-redpacket-helper/commit/74577c86a930e91684f910338ebe81fbdaa8466a) · 2026-12-12 12:08 | [Windows x64](../.github/workflows/windows.yml) 自动测试、生成便携包并验证窗口启动。[离线复盘](../scripts/offline.mjs) 可单独打开，不打包私有配置或战绩。 |
 | **T10** | 控龙归属与赛后 AI 复核 | `src/lcu/`、`src/scoring/`、`src/shared/`、`src/ui/`、`src-tauri/` | T09 | `DONE` | Kristian-ssage / Codex | [0fe7064](https://github.com/yangrenjie728/rift-redpacket-helper/commit/0fe7064367150d35afdd1c63e37f4db948c3af99) · 2026-12-12 14:53 | [控龙归属](../src/lcu/normalize.ts) 已按最后击杀阵营核验。[复核界面](../src/ui/components/PlayReview.tsx) 和 [桌面命令](../src-tauri/src/judge.rs) 支持赛后确认或撤销单人调整。 |
+| **T11** | 赛后保护数据补录和胜局直接结算 | 采集、评分、账单、通知、UI、Tauri、共享契约 | T10 | `DONE` | Kristian-ssage / Codex | [a225638](https://github.com/yangrenjie728/rift-redpacket-helper/commit/a2256388d53db2e90519dfe551e730a6f6775531) · 2026-12-12 15:50 | [赛后补录](../src/ui/components/ProtectionReview.tsx)、[截图核验](../src-tauri/src/protection.rs)、[胜局结算](../src/billing/rules.ts)。 |
 
 ---
 
