@@ -12,6 +12,8 @@
 
 ## v1.0 核心开发任务表
 
+T11 · IN_PROGRESS · Codex · 2026-12-12 15:29 · `feat/T11-protection-review` · 依赖 T10。赛后保护数据补全、截图复核与移除 MVP 豁免。涉及采集、评分、账单、通知、UI、Tauri 及共享契约。
+
 | Task ID | 任务名称 | 归属目录 | 前置依赖 | 状态 | 认领人 | 分支 / Commit | 核心验收标准 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **T00** | PRD 定稿（含 PDF）+ 多 Codex 协作规范搭建 | `docs/`, `AGENTS.md`, `README.md` | 无 | `DONE` | Sal / Antigravity | `main` | 完成 `PRD.md`、`PRD_BRIEF.md`、2 页 PDF、`AGENTS.md`、`TASKS.md`、`STATUS.md` |
