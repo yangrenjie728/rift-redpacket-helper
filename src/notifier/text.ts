@@ -16,7 +16,6 @@ export function verdictToPlainText(card: VerdictCard, options: { mode?: 'replay'
     ...(card.evidenceNotice ? [`证据不足 · ${truncate(card.evidenceNotice, 480)}`] : []),
     ...(card.scoreBoard?.length ? ['五人评分与依据', ...scoreBoardLines(card.scoreBoard)] : []),
     `核心简评：${card.summary}`,
-    `豁免结果：${card.exemptedPlayer ? `${playerDisplayName(card.exemptedPlayer.displayName)} 已由 MVP 豁免` : '本局无人使用豁免牌'}`,
   ];
   const tail = [
     '红包指令（付款人 / 金额 / 包数 / 限抢对象）：',

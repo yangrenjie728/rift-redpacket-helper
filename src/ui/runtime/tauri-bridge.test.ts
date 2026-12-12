@@ -80,7 +80,6 @@ test('Tauri 原生桥接：KOOK HTTP 代理 + 原生剪贴板保底 + WebSocket 
     title: '全员 Diff · 免单局',
     summary: '全员安全区',
     highlights: [],
-    exemptedPlayer: null,
     payments: [],
     totalPoolYuan: 0,
   });
@@ -106,7 +105,7 @@ test('Tauri 原生桥接：KOOK HTTP 代理 + 原生剪贴板保底 + WebSocket 
 
   const voting = createVotingSession(
     {
-      request: { kind: 'exemption', mvp: PLAYERS[0]!, candidates: [PLAYERS[4]!] },
+      request: { kind: 'unanimousVote', verdict: 'atonement', subject: PLAYERS[4]! },
       userIdsByPlayerId: config.kook!.userIdsByPlayerId,
       players: PLAYERS,
       channelId: '123456',
@@ -151,26 +150,21 @@ test('Tauri 原生桥接：KOOK HTTP 代理 + 原生剪贴板保底 + WebSocket 
   assert.equal(opening.getPersistentBindings().p3, '103');
   assert.equal(opening.getPersistentBindings()['p3-main'], '103');
 
-  // 模拟 KOOK WS 推送 MVP 豁免点击 → 直接锁定豁免决定
-  const exemptValue = voteStart.state.expectedButtonValues.find((v) => v.includes('p5'))!;
-  listeners.get('kook-button-click')?.({
-    payload: {
-      s: 0,
-      d: {
-        extra: {
+  // 败局公审由四名队友各投一票，直至第四票才通过。
+  const approve = voteStart.state.expectedButtonValues.find((v) => v.endsWith('|approve'))!;
+  for (const user_id of ['101', '102', '103', '104']) {
+    assert.equal(voting.getState().phase, 'channel');
+    listeners.get('kook-button-click')?.({
+      payload: {
+        s: 0, d: { extra: {
           type: 'message_btn_click',
-          body: {
-            msg_id: voteStart.state.msgId!,
-            target_id: '123456',
-            user_id: '101',
-            value: exemptValue,
-          },
-        },
+          body: { msg_id: voteStart.state.msgId!, target_id: '123456', user_id, value: approve },
+        } },
       },
-    },
-  });
+    });
+  }
   assert.equal(voting.getState().phase, 'locked');
-  assert.deepEqual(voting.getState().decision, { kind: 'exemptPlayer', playerId: 'p5' });
+  assert.deepEqual(voting.getState().decision, { kind: 'unanimousApproval' });
 
   await gateway.stop();
 });

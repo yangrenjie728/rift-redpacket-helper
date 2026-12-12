@@ -17,12 +17,11 @@ export function mockVerdictCard(): VerdictCard {
       { ...p('p-support', '演示辅助'), role: ROLES[4], champion: 'Leona', normalizedScore: 62, reasons: ['参团贡献扣分'] },
     ].map((player) => ({ ...player, hasImmunity: player.role === 'JUNGLE', isolatedDeathAtMs: null })),
     title: '双核带飞局 · 最终判决书',
-    summary: '收款组限抢，付款组按 2 元 / 5 元两档发包；未使用豁免牌。',
+    summary: '收款组限抢，付款组按 2 元 / 5 元两档发包。',
     highlights: [
       { timestampMs: 1_560_000, description: '26:00 模拟打野经济落后时抢下大龙，触发高光免死金牌' },
       { timestampMs: 1_920_000, description: '32:00 模拟双核 >115 分，辅助成突破口' },
     ],
-    exemptedPlayer: null,
     payments: [
       { payer: p('p-top', '演示上单'), eligibleRecipients: [p('p-jungle', '演示打野'), p('p-mid', '演示中单')], amountYuan: 2, packetCount: 2 },
       { payer: p('p-support', '演示辅助'), eligibleRecipients: [p('p-jungle', '演示打野'), p('p-mid', '演示中单')], amountYuan: 5, packetCount: 2 },

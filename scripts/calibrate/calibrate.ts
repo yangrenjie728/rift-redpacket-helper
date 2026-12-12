@@ -155,7 +155,7 @@ function replay(
     const panelOnly = recordValid ? (record.scoringMode ?? match.scoringMode) === 'panel-only' : false;
     const scored = scoreMatch(match, {
       version, roleWeights: config.roleWeights, roleCalibration: config.roleCalibration,
-      highlightImmunity: config.features.highlightImmunity, mvpExemption: config.features.mvpExemption,
+      highlightImmunity: config.features.highlightImmunity,
       billingConfig: config, consecutiveLossesBefore: streak, requireCompleteEvidence: !observational,
       allowStructuralPanelFallback: observational || panelOnly,
     });
@@ -231,9 +231,7 @@ function paymentKey(card: VerdictCard | null) {
 
 function arbitrationKey(run: Replay) {
   const request = run.draft.request;
-  return request?.kind === 'exemption'
-    ? JSON.stringify([request.kind, request.mvp.playerId, request.candidates.map((r) => r.playerId).sort()])
-    : request ? JSON.stringify([request.kind, request.subject.playerId]) : '';
+  return request ? JSON.stringify([request.verdict, request.subject.playerId]) : '';
 }
 
 function flipReasons(before: Replay, after: Replay): string[] {
@@ -241,7 +239,7 @@ function flipReasons(before: Replay, after: Replay): string[] {
   if (before.card.kind !== after.card.kind) reasons.push(`局势 ${before.card.kind} → ${after.card.kind}`);
   if (paymentKey(before.card) !== paymentKey(after.card)) reasons.push('默认付款人、收款人、包数或金额变化');
   if (paymentKey(before.approved) !== paymentKey(after.approved)) reasons.push('全票通过后付款方案变化');
-  if (arbitrationKey(before) !== arbitrationKey(after)) reasons.push('仲裁类型、MVP、候选或当事人变化');
+  if (arbitrationKey(before) !== arbitrationKey(after)) reasons.push('仲裁类型或当事人变化');
   if ((before.scored.billingEligibility?.eligible ?? true) !== (after.scored.billingEligibility?.eligible ?? true)) {
     reasons.push(`证据门禁变化（${after.card.evidenceNotice ?? before.card.evidenceNotice ?? '恢复结算'}）`);
   }

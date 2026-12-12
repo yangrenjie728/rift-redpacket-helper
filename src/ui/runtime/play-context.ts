@@ -93,6 +93,13 @@ export function buildPlayContext(snapshot: MatchSnapshot, score: PlayerScore, no
   const { periods, events, partial } = reviewTimeline(snapshot, player);
   const hero = championName(player.champion);
   const { kills, deaths, assists, damageToChampions } = player.stats;
+  const protection = score.protection;
+  const summary = protection ? [
+    (protection.reviewed ? '房主核对' : '面板') + ' · 队友治疗 ' + (protection.healing ?? '未知') +
+    '，队友护盾 ' + (protection.shielding ?? '未知') + '，合计 ' + (protection.total ?? '未知') + '。勿重复计分。',
+  ] : [];
+  const limited = partial || summary.length + periods.length + events.length > 75;
+  if (limited && events.length) summary.push('时间轴仅有部分记录，未记录不代表未参与');
   return {
     hero: champions.has(hero) ? hero : 'Unknown',
     role: score.roleKnown === false || !ROLES.includes(score.role) ? 'UNKNOWN' : score.role,
@@ -101,7 +108,7 @@ export function buildPlayContext(snapshot: MatchSnapshot, score: PlayerScore, no
     kills, deaths, assists,
     damage: damageToChampions === null ? null : Math.round(damageToChampions),
     automaticScore: Number((score.normalizedScore - (score.review?.delta ?? 0)).toFixed(1)),
-    events: [...(partial && events.length ? ['时间轴仅有部分记录，未记录不代表未参与'] : []), ...periods, ...events],
+    events: [...summary, ...periods, ...events.slice(-(75 - summary.length - periods.length))],
     note: cleanPlayNote(snapshot, note),
   };
 }

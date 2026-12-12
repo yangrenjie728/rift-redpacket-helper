@@ -48,7 +48,7 @@ export interface BillingDraft {
   config: Pick<AppConfig, 'amounts' | 'features'>;
   request: ArbitrationRequest | null;
   deadlineMs: number | null;
-  /** 常规局 / 熔断局 / 豁免开关关闭时跳过仲裁，直接产出的唯一最终卡。 */
+  /** 胜局、尽力局、熔断局等无需仲裁时直接锁单。 */
   lockedCard: VerdictCard | null;
   nextConsecutiveLosses: number;
   /** 仅用于内部构造最终卡：败局公审或功过相抵的当事人。 */
@@ -104,15 +104,9 @@ export function consolationPlan(
 function computeCarryPayments(
   scores: PlayerScore[],
   config: Pick<AppConfig, 'amounts' | 'features'>,
-  exemptPlayerId: string | null,
 ): RedPacketInstruction[] {
   const recipients = scores.filter((p) => p.normalizedScore > 115).map(p => toRef(p, scores));
-  const payers = scores.filter(
-    (p) =>
-      p.normalizedScore < 85 &&
-      !isImmune(p, config.features) &&
-      p.playerId !== exemptPlayerId,
-  );
+  const payers = scores.filter((p) => p.normalizedScore < 85 && !isImmune(p, config.features));
   if (recipients.length === 0 || payers.length === 0) return [];
   return payers
     .map((payer) => ({
@@ -132,11 +126,10 @@ function buildFinalCard(
   decision: ArbitrationDecision,
   timedOut: boolean,
 ): VerdictCard {
-  const { matchId, won, kind, config, request, subject } = draft;
+  const { matchId, won, kind, config, subject } = draft;
   const scored = withBillingImmunity(draft.scored, config.features.highlightImmunity);
   const players = scored.scores.map(p => toRef(p, scored.scores));
   let payments: RedPacketInstruction[] = [];
-  let exemptedPlayer: MatchPlayerRef | null = null;
   let summary: string;
   const evidenceBlocked = scored.billingEligibility?.eligible === false;
   const evidenceNotice = evidenceBlocked
@@ -157,30 +150,10 @@ function buildFinalCard(
   } else if (kind === 'effort') {
     summary = '败局无 <70 分突破口也无终局孤身脱节争议，全员 0 元免单，直接下一把。';
   } else if (kind === 'carry') {
-    if (
-      !timedOut &&
-      config.features.mvpExemption &&
-      decision.kind === 'exemptPlayer' &&
-      request?.kind === 'exemption'
-    ) {
-      const target = request.candidates.find((c) => c.playerId === decision.playerId) ?? null;
-      if (target) exemptedPlayer = target;
-    }
-    payments = computeCarryPayments(scored.scores, config, exemptedPlayer?.playerId ?? null);
-    if (exemptedPlayer) {
-      summary =
-        payments.length === 0
-          ? `MVP ${request?.kind === 'exemption' ? request.mvp.displayName : ''} 使用豁免牌免除 ${exemptedPlayer.displayName}，剩余无人付款，本局转全员 0 元免单。`
-          : `MVP ${request?.kind === 'exemption' ? request.mvp.displayName : ''} 使用豁免牌免除 ${exemptedPlayer.displayName}，奖池直接减少对应金额，其余付款人不补差价。`;
-    } else if (payments.length === 0) {
-      summary = '本局涉及的付款档位为 0 元，全员免单。';
-    } else if (timedOut) {
-      summary = '5 分钟仲裁超时未指定豁免人，按不豁免锁定，付款组照固定档位发包。';
-    } else if (!config.features.mvpExemption) {
-      summary = `MVP 豁免权已关闭，付款组按 ${config.amounts.lightYuan} 元 / ${config.amounts.heavyYuan} 元两档发包。`;
-    } else {
-      summary = `未使用豁免牌，付款组按 ${config.amounts.lightYuan} 元 / ${config.amounts.heavyYuan} 元两档发包，限收款组抢。`;
-    }
+    payments = computeCarryPayments(scored.scores, config);
+    summary = payments.length === 0
+      ? '本局涉及的付款档位为 0 元，全员免单。'
+      : `付款组按 ${config.amounts.lightYuan} 元 / ${config.amounts.heavyYuan} 元两档发包，限收款组抢。`;
   } else if (kind === 'atonement' || kind === 'offset') {
     const approved = !timedOut && decision.kind === 'unanimousApproval';
     if (approved && subject) {
@@ -235,10 +208,9 @@ function buildFinalCard(
     resultKnown: scored.resultKnown,
     scoreBoard: scored.scores,
     evidenceNotice,
-    panelNote: scored.structuralOmissions?.join('。'),
+    panelNote: [...(scored.structuralOmissions ?? []), scored.protectionNotice].filter(Boolean).join('。') || undefined,
     summary,
     highlights: scored.highlights,
-    exemptedPlayer,
     payments,
     totalPoolYuan,
   };
@@ -246,8 +218,8 @@ function buildFinalCard(
 
 /**
  * 第一阶段：局势定性与仲裁分流。
- * - 常规局 / 3 连跪熔断 / 豁免开关关闭直接返回 lockedCard（无需仲裁）。
- * - 带飞局（豁免开启）/ 战犯公审 / 功过相抵返回 request 与 5 分钟截止时间。
+ * - 胜局、尽力局和熔断局直接返回 lockedCard。
+ * - 仅败局的战犯公审或功过相抵返回 request 与 5 分钟截止时间。
  */
 export function evaluateMatch(input: EvaluateMatchInput): BillingDraft {
   const { matchId, won, scored, config, consecutiveLossesBefore } = input;
@@ -283,48 +255,14 @@ export function evaluateMatch(input: EvaluateMatchInput): BillingDraft {
 
   // 2. 胜局：全员 Diff vs 带飞局
   if (won) {
-    const recipients = scored.scores.filter((p) => p.normalizedScore > 115);
-    const payers = scored.scores.filter(
-      (p) => p.normalizedScore < 85 && !isImmune(p, config.features),
-    );
-    if (recipients.length === 0 || payers.length === 0) {
-      const draft: BillingDraft = {
-        matchId,
-        won,
-        kind: 'peaceful',
-        scored,
-        config,
-        request: null,
-        deadlineMs: null,
-        lockedCard: null,
-        nextConsecutiveLosses,
-        subject: null,
-      };
-      draft.lockedCard = buildFinalCard(draft, { kind: 'useDefault' }, false);
-      return draft;
-    }
-
-    const mvp = [...recipients].sort(compareMvp)[0]!;
-    const candidates = computeCarryPayments(scored.scores, config, null).map(p => p.payer);
-    const request: ArbitrationRequest | null = config.features.mvpExemption && candidates.length > 0
-      ? { kind: 'exemption', mvp: toRef(mvp, scored.scores), candidates }
-      : null;
-
+    const hasRecipient = scored.scores.some((p) => p.normalizedScore > 115);
+    const hasPayer = scored.scores.some((p) => p.normalizedScore < 85 && !isImmune(p, config.features));
     const draft: BillingDraft = {
-      matchId,
-      won,
-      kind: 'carry',
-      scored,
-      config,
-      request,
-      deadlineMs: request ? nowMs + ARBITRATION_TIMEOUT_MS : null,
-      lockedCard: null,
-      nextConsecutiveLosses,
-      subject: null,
+      matchId, won, kind: hasRecipient && hasPayer ? 'carry' : 'peaceful',
+      scored, config, request: null, deadlineMs: null, lockedCard: null,
+      nextConsecutiveLosses, subject: null,
     };
-    if (!request) {
-      draft.lockedCard = buildFinalCard(draft, { kind: 'useDefault' }, false);
-    }
+    draft.lockedCard = buildFinalCard(draft, { kind: 'useDefault' }, false);
     return draft;
   }
 

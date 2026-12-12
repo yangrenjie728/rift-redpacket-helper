@@ -167,14 +167,6 @@ export function buildVerdictCardMessage(
   });
   const optional: DraftModule[] = [
     { kind: 'section', textType: 'plain-text', content: `核心简评：${card.summary}`, optional: true },
-    {
-      kind: 'section',
-      textType: 'plain-text',
-      content: card.exemptedPlayer
-        ? `豁免结果：${playerDisplayName(card.exemptedPlayer.displayName)} 已由 MVP 豁免，奖池直接减少对应金额，其余付款人不补差价。`
-        : '豁免结果：本局无人使用豁免牌。',
-      optional: true,
-    },
     ...card.highlights.map((item): DraftModule => ({
       kind: 'section',
       textType: 'plain-text',

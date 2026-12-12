@@ -7,6 +7,8 @@ import { createReadOnlyCollector, type GameflowPhase, type ReadOnlyMatchCollecto
 import type { OpeningClaimSession, VotingSession, VotingState } from '../notifier';
 import type { AppConfig, MatchPlayerRef, MatchSnapshot, NightAmounts, Role, ArbitrationDecision, PlayAdjustment } from '../shared';
 import { PlayReview } from './components/PlayReview';
+import { ProtectionReview } from './components/ProtectionReview';
+import type { ProtectionEdits } from '../scoring/protection';
 import { AmountBar, NightSettings, loadPreferences, savePreferences, type KookPreferences } from './components/NightSettings';
 import { NightBill } from './components/NightBill';
 import { ArbitrationCard, formatArbitrationClock, ScoreBoard, SimulationControls, VerdictSummary } from './components/RoundView';
@@ -37,6 +39,7 @@ interface LiveReview {
   label: string;
   consecutiveLossesBefore: number;
   reviews: Reviews;
+  protection?: ProtectionEdits;
 }
 function updateReviews(previous: Reviews | undefined, playerId: string, value: PlayAdjustment | null): Reviews {
   const next = new Map(previous);
@@ -57,6 +60,8 @@ export function App() {
   const [reviewFirst, setReviewFirst] = useState(preferences.reviewFirst);
   const [review, setReview] = useState<LiveReview | null>(null);
   const [waitingForReview, setWaitingForReview] = useState(false);
+  const [editingProtection, setEditingProtection] = useState(false);
+  const [trialProtection, setTrialProtection] = useState(new Map<MatchSnapshot, ProtectionEdits>());
   const reviewingId = useRef<string | null>(null);
   const [trialReviews, setTrialReviews] = useState(new Map<MatchSnapshot, Reviews>());
   const [theme, setTheme] = useState(preferences.theme);
@@ -360,10 +365,7 @@ export function App() {
       card: params.draft.lockedCard,
       secondsLeft: needsArbitration ? Math.ceil(ARBITRATION_TIMEOUT_MS / 1000) : 0,
       deadlineMs: params.draft.deadlineMs,
-      note:
-        params.draft.lockedCard && params.draft.kind === 'carry' && !params.lockedConfig.features.mvpExemption
-          ? 'MVP 豁免权已关闭，跳过仲裁，直接按固定档位锁定。'
-          : '',
+      note: '',
       deliveryNote: '',
     };
 
@@ -728,8 +730,9 @@ export function App() {
       snapshot: entry.snapshot, config: { ...config, scoringVersion: 'v2' }, mode: 'replay', consecutiveLossesBefore: 0, nowMs: 0,
       roleOverrides: overrides[entry.snapshot.matchId],
       reviews: trialReviews.get(entry.snapshot),
+      protection: trialProtection.get(entry.snapshot),
     }),
-  })), [replays, config, overrides, trialReviews]);
+  })), [replays, config, overrides, trialReviews, trialProtection]);
   const previewResult = replay && previews.find((entry) => entry.snapshot.matchId === replay.snapshot.matchId)?.result;
   const oldPreview = useMemo(() => replay && config.scoringVersion === 'v1' ? processMatchSnapshot({
     snapshot: replay.snapshot, config, mode: 'replay', consecutiveLossesBefore: 0,
@@ -738,7 +741,8 @@ export function App() {
   const exampleResult = useMemo(() => isExample ? processMatchSnapshot({
     snapshot: EXAMPLE, mode: 'replay', config: { ...config, scoringVersion: 'v2' }, consecutiveLossesBefore: 0, nowMs: 0,
     reviews: trialReviews.get(EXAMPLE),
-  }) : null, [isExample, config, trialReviews]);
+    protection: trialProtection.get(EXAMPLE),
+  }) : null, [isExample, config, trialReviews, trialProtection]);
   const scenario = !isExample && selection.kind === 'scenario' ? effectiveScenario(findScenario(selection.id), config.features) : null;
   const scenarioDraft = scenario && evaluateMatch({
     matchId: 'example-' + scenario.id, config, scored: buildScoredMatch(scenario, config.features),
@@ -752,6 +756,17 @@ export function App() {
   const scored = reviewResult ? (reviewResult.ok ? reviewResult.scored : undefined)
     : previewDraft?.scored ?? selectedRecord?.scored ?? (selection.kind === 'current' ? round?.scored : undefined);
   const snapshot = activeReview?.snapshot ?? (isExample ? EXAMPLE : replay?.snapshot ?? selectedRecord?.snapshot ?? (selection.kind === 'current' ? round?.snapshot : undefined));
+  const protection = activeReview ? activeReview.protection : snapshot ? trialProtection.get(snapshot) : undefined;
+  const hasTrial = replay && (trialReviews.get(replay.snapshot)?.size || protection?.size);
+  function changeProtection(next: ProtectionEdits) {
+    if (!snapshot) return;
+    if (activeReview) {
+      setReview(previous => previous?.snapshot === snapshot ? { ...previous, protection: next } : previous);
+    } else if (replay || isExample) {
+      setTrialProtection(previous => new Map(previous).set(snapshot, next));
+      setSimulation(null);
+    }
+  }
   function changeReview(playerId: string, value: PlayAdjustment | null) {
     if (!snapshot) return;
     if (activeReview) {
@@ -873,9 +888,9 @@ export function App() {
             {previewMode && <div className="banner blue spread preview-banner">
               <span>{previewMode === 'scenario' ? '示例局' : '离线试算'} · 不计入今晚账单，不用发包</span>
               <button className="btn quiet small" onClick={() => selectRound(CURRENT)}>返回当前对局</button>
-              {canSupplement && replay && !!trialReviews.get(replay.snapshot)?.size &&
+              {canSupplement && replay && !!hasTrial &&
                 <span>撤销全部试算调整后可补录。正式复核需单独确认。</span>}
-              {canSupplement && replay && !trialReviews.get(replay.snapshot)?.size && <button className="btn small secondary" onClick={() => {
+              {canSupplement && replay && !hasTrial && <button className="btn small secondary" onClick={() => {
                 if (canSupplementLiveMatch(replay.snapshot, supplementContext()) && !isRoundArbitrating(currentRoundRef.current)) {
                   acceptLive(replay.snapshot, '本晚补录');
                   selectRound(CURRENT);
@@ -889,15 +904,20 @@ export function App() {
               {scored?.billingEligibility?.eligible === false &&
                 <p className="banner amber">按当前证据将免单 · {scored.billingEligibility.reasons.join('、')}</p>}
               {waitingForReview && <p className="fine-print">请先在下方处理 AI 建议，再确认评分。</p>}
-              <button className="btn primary" disabled={!reviewResult?.ok || inGame || waitingForReview}
+              {editingProtection && <p className="fine-print">请先确认补录或关闭保护数据面板。</p>}
+              <button className="btn primary" disabled={!reviewResult?.ok || inGame || waitingForReview || editingProtection}
                 onClick={() => acceptLive(activeReview.snapshot, activeReview.label, activeReview)}>
-                {activeReview.reviews.size ? '确认评分，进入结算' : '按自动分结算'}</button>
+                {activeReview.reviews.size || protection?.size ? '确认评分，进入结算' : '按自动分结算'}</button>
               {reviewResult && !reviewResult.ok && <p role="alert">{reviewResult.eligibility.message}</p>}
             </section>}
+            {snapshot && scored && (activeReview || replay || isExample) &&
+              <ProtectionReview key={JSON.stringify(['protection', snapshot.origin, snapshot.matchId, inGame])}
+                snapshot={snapshot} desktop={nativeMode} disabled={inGame} overrides={roleOverrides}
+                value={protection} onChange={changeProtection} onHold={activeReview ? setEditingProtection : undefined} />}
             {nativeMode && snapshot && scored && (activeReview || replay || isExample) &&
               <PlayReview snapshot={snapshot} scored={scored} onChange={changeReview} disabled={inGame}
                 onHold={activeReview ? setWaitingForReview : undefined}
-                key={JSON.stringify([snapshot.origin, snapshot.matchId, roleOverrides])} />}
+                key={JSON.stringify([snapshot.origin, snapshot.matchId, roleOverrides, [...(protection ?? [])]])} />}
             {currentPending && round && <ArbitrationCard round={round} vote={votingState} allowHost={hostCanDecide(votingSessionRef.current)} onDecide={decide} />}
             {card && <>
               <VerdictSummary card={card} preview={Boolean(previewMode)}>

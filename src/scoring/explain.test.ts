@@ -62,7 +62,8 @@ test('未配 KOOK 时遵守自动复制开关，锁单和手动的微信内容�
   const config = AppConfigSchema.parse({});
   const scored = scoreMatch(snapshot, { allowStructuralPanelFallback: true });
   const draft = evaluateMatch({ matchId: 'demo', config, scored, won: true, consecutiveLossesBefore: 0 });
-  assert.equal(draft.request?.kind, 'exemption');
+  assert.equal(draft.request, null);
+  assert.equal(draft.lockedCard?.kind, 'carry');
   const card = resolveArbitration(draft, { kind: 'useDefault' });
   const copied: string[] = [];
   const notifier = createNotifier(config, {

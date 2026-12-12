@@ -11,7 +11,7 @@ function bill(receiptsFenByPlayerId: Record<string, number | null>, totalPoolYua
     players, sessionId: 'night', receiptsFenByPlayerId, identityByPlayerId: { alt: 'a' },
     cards: [{
       matchId: 'match', kind: 'carry', title: '', summary: '', highlights: [], won: true,
-      exemptedPlayer: null, totalPoolYuan,
+      totalPoolYuan,
       payments: totalPoolYuan ? [{ payer: players[0]!, eligibleRecipients: [players[1]!], amountYuan: totalPoolYuan, packetCount: 1 }] : [],
     }],
   });

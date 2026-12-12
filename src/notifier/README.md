@@ -49,7 +49,7 @@ await s.settle(lockedVerdictCard);         // 锁定后用同一 msg_id POST mes
 ```
 
 - **T06 负责**：官方网关的原生 WebSocket、解析 `s:0 / d.extra.type = message_btn_click`（body 的 `msg_id/user_id/value/target_id`）、Tauri `fetch`、自己的 5 分钟计时与 `tick`、把 T04 的 `ArbitrationDecision` 变成锁定 `VerdictCard`。本模块校验原消息 ID、频道、按钮值、身份、唯一完整 ID 与截止，重复/迟到/当事人/旁人点击只返回短码不改结果。
-- **频道优先**：争议局排除当事人，其余 4 名各一次，首票锁定；「同意发包」4/4 提前通过，「本局免单」一票立即 `useDefault`；豁免局仅 MVP 可选候选人或跳过；超时 `useDefault`。按钮用官方 `action-group` + `click: return-val`（`cards.ts` 的 `buildVotingCardMessage`），最终卡仍是 `buildVerdictCardMessage`。
+- **频道投票**仅用于败局争议。排除当事人，其余 4 人各投一次，首票锁定。「同意发包」4/4 提前通过，一票「本局免单」或超时即 `useDefault`。按钮用官方 `action-group` + `click: return-val`（`cards.ts` 的 `buildVotingCardMessage`）。胜局按档直接锁单，仅发送 `buildVerdictCardMessage` 生成的最终卡。
 - **兜底互斥**：`KOOK 连接断开 / 无合格映射 / create 明确失败或送达未知` 才进 `fallback`，沿用同一截止、不开第二轮；切兜底或锁定后频道点击一律忽略。房主代点按 `legalDecision` 校验。
 - **发布状态**：`state.publish` 为 `delivered | failed | unknown | unpublished`；`state.maySendFinalCard` 仅明确未发布时为 true，此时 T06 用已有 `createNotifier(config, { fetch, clipboard }).notifyVerdict(card)` 发最终卡。**`unknown` 绝不当未发布**：`settle` 返回 `skipped_create_unknown`，不另发频道结果，`state.finalPayload` / `state.localText` 保留本地结果。
 - **更新重试**：`message/update` 只带 `msg_id` + 最终卡 `content`；失败/未知时 `state.pendingUpdateMsgId` 保留同一 msg_id，调 `settle(card)` 或 `retryUpdate()` 安全重试，成功后再调返回 `already_updated`。create 与 update 都用 `redirect: 'error'`、官方 URL、`Bot` auth，结果只出短码，不含 Token 与请求/响应原文。

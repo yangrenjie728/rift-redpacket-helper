@@ -1,6 +1,7 @@
 import type { CalibrationMetric, MatchPlayer, MatchSnapshot, Role } from '../shared';
 import { phaseEconomy } from './timeline';
 import type { Archetype } from './archetypes';
+import { protectionTotal } from './protection';
 
 export type Bounds = readonly [low: number, high: number];
 
@@ -145,8 +146,9 @@ export function buildMetrics(
   });
   const healing = rate(s.allyHealing);
   const shielding = rate(s.allyShielding);
-  const knownProtection = (healing ?? 0) + (shielding ?? 0);
-  const protectionComplete = healing !== null && shielding !== null;
+  const total = protectionTotal(s);
+  const protectionComplete = total !== null;
+  const knownProtection = total === null ? (healing ?? 0) + (shielding ?? 0) : total / minutes;
   const activityBounds = { positiveCap: activity, minimumPositiveCap: minimumActivity, maximumPositiveCap: maximumActivity };
 
   return {

@@ -23,6 +23,7 @@ import {
   type SgpReadOnlyClient,
 } from './index';
 import { parseLcuCommandLine, parseLcuLockfile, saveAnonymizedSnapshot } from './windows-probe';
+import { enrichFromEndOfGame } from './normalize';
 
 function cloneSample(): MatchSnapshot {
   return structuredClone(sample) as MatchSnapshot;
@@ -760,6 +761,88 @@ test('大厅成员变更和赛前三阶段复核，旧大厅列表不会替代�
   firstId = 6;
   await collector.handleGameflowPhase('Lobby');
   assert.deepEqual(collector.getCachedPremade().map((player) => player.playerId), ['anon-6', 'anon-7', 'anon-8']);
+});
+
+test('赛后面板复用已有请求，按身份填入队友治疗和有效护盾，保留原有数值与 0', async () => {
+  const raw = makeRawMatch();
+  const rows = raw.participants!;
+  delete rows[0]!.totalHealsOnTeammates;
+  delete rows[0]!.totalDamageShieldedOnTeammates;
+  delete rows[1]!.totalDamageShieldedOnTeammates;
+  rows[1]!.stats = { TOTAL_DAMAGE_SHIELDED_ON_TEAMMATES: '0' };
+  delete rows[2]!.totalHealsOnTeammates;
+  const panel = { gameId: 90001234, teams: [{ teamId: 100, players: [
+    { puuid: 'puuid-3', totalHealsOnTeammates: 123, totalDamageShieldedOnTeammates: 999 },
+    { puuid: 'puuid-1', stats: { TOTAL_HEAL_ON_TEAMMATES: '1024', TOTAL_DAMAGE_SHIELDED_ON_TEAMMATES: '0' } },
+    { puuid: 'puuid-2', stats: { totalHealsOnTeammates: 444, totalDamageShieldedOnTeammates: 888 } },
+  ] }] };
+  const calls: string[] = [];
+  const collector = createReadOnlyCollector({
+    nativeLive: true, now: () => raw.gameCreation! - 1000,
+    lcu: { async getJson<T>(url: string) {
+      calls.push(url);
+      if (url.includes('/lobby')) return { members: rows.slice(0, 5) } as T;
+      if (url.includes('current-summoner')) return { puuid: 'puuid-1' } as T;
+      if (url.includes('eog-stats-block')) return panel as T;
+      if (url.includes('game-timelines')) return makeRawTimeline() as T;
+      return raw as T;
+    } },
+  });
+  await collector.handleGameflowPhase('Lobby');
+  await collector.handleGameflowPhase('InProgress');
+  assert.equal(calls.length, 1);
+  const result = await collector.handleGameflowPhase('EndOfGame');
+  assert.equal(result?.status, 'collected');
+  assert.equal(calls.filter(path => path.includes('eog-stats-block')).length, 1);
+  const clean = anonymizeMatchSnapshot(result!.snapshot!);
+  assert.deepEqual(clean.players.slice(0, 3).map(p => [p.stats.allyHealing, p.stats.allyShielding]),
+    [[1024, 0], [0, 0], [123, 500]]);
+  assert.equal(rows[0]!.totalHealsOnTeammates, undefined);
+});
+
+test('保护合计不拆分，总治疗、治疗单位、减伤、无效数字和冲突别名不补值', () => {
+  const raw = makeRawMatch({ includeChallenges: false });
+  for (const row of raw.participants!) {
+    delete row.totalHealsOnTeammates;
+    delete row.totalDamageShieldedOnTeammates;
+  }
+  raw.participants![0]!.stats = { totalHeal: 40000, totalUnitsHealed: 10, totalShielded: 7000 };
+  raw.participants![1]!.stats = { challenges: { effectiveHealAndShielding: 0 } };
+  raw.participants![2]!.stats = { TOTAL_HEALS_ON_TEAMMATES: 600, totalHealsOnTeammates: 300 };
+  const panel = { gameId: 90001234, teams: [{ teamId: 100, players: [
+    { puuid: 'puuid-1', stats: { TOTAL_HEAL: 8000, DAMAGE_SELF_MITIGATED: 3000, EFFECTIVE_HEAL_AND_SHIELDING: '1234.5' } },
+    { puuid: 'puuid-2', challenges: { effectiveHealAndShielding: 2000 }, stats: {
+      TOTAL_HEALS_ON_TEAMMATES: ' ', TOTAL_DAMAGE_SHIELDED_ON_TEAMMATES: false,
+    } },
+    { puuid: 'puuid-3', totalHealsOnTeammates: 600, stats: {
+      TOTAL_DAMAGE_SHIELDED_ON_TEAMMATES: 2000, totalDamageShieldedOnTeammates: 1000,
+    } },
+    { puuid: 'puuid-4', stats: { totalHealsOnTeammates: -1, totalDamageShieldedOnTeammates: Infinity } },
+  ] }] };
+  const enriched = enrichFromEndOfGame(raw, panel, '90001234');
+  const clean = anonymizeMatchSnapshot(normalizeMatchSnapshot({
+    rawMatch: enriched, rawTimeline: null, premadePlayerIds: null,
+  }));
+  assert.ok(clean.players.every(p => p.stats.allyHealing === null && p.stats.allyShielding === null));
+  assert.equal(clean.players[0]!.stats.challenges?.effectiveHealAndShielding, 1234.5);
+  assert.equal(clean.players[1]!.stats.challenges?.effectiveHealAndShielding, 0);
+});
+
+test('赛后保护数据必须来自同一场对局、同队且身份双向唯一', () => {
+  const raw = makeRawMatch();
+  for (const row of raw.participants!) delete row.totalHealsOnTeammates;
+  raw.participants![1]!.puuid = 'puuid-1';
+  delete raw.participants![4]!.puuid;
+  raw.participantIdentities = [{ participantId: 5, player: { puuid: 'puuid-5' } }];
+  const row = (i: number) => ({ puuid: 'puuid-' + i, totalHealsOnTeammates: 2500 });
+  const panel = { gameId: 90001234, teams: [
+    { teamId: 100, players: [row(1), row(3), row(3), row(5), { ...row(6), teamId: 200 }] },
+    { teamId: 200, players: [row(4), { ...row(7), teamId: 100 }] },
+  ] };
+  assert.equal(enrichFromEndOfGame(raw, { ...panel, gameId: 999 }, '90001234'), raw);
+  assert.equal(enrichFromEndOfGame({ ...raw, gameId: 999 }, panel, '90001234').participants, raw.participants);
+  const result = enrichFromEndOfGame(raw, panel, '90001234');
+  assert.deepEqual(result.participants!.filter(p => p.totalHealsOnTeammates === 2500).map(p => p.participantId), [5]);
 });
 
 test('仅核实的原生赛后结算可标记面板可信，赛后数据仅补同队同身份的空项', async () => {

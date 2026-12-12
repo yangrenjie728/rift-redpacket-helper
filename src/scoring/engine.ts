@@ -1,4 +1,4 @@
-import { compareCulprit, compareMvp, evaluateMatch, resolveArbitration } from '../billing/rules';
+import { compareCulprit, evaluateMatch, resolveArbitration } from '../billing/rules';
 import {
   AppConfigSchema, ROLES, type AppConfig, type CalibrationMetric, type MatchPlayer, type MatchSnapshot,
   type PlayAdjustment, type PlayerScore, type Role, type ScoreDimension, type ScoredMatch, type ScoringVersion, type TimelineEvent,
@@ -7,6 +7,7 @@ import { ARCHETYPE_LABELS, championName, findArchetype } from './archetypes';
 import { scoreMatchV1 } from './engine-v1';
 import { buildMetrics, clamp, teamContext, type Bounds, type Metric } from './metrics';
 import { resolveTeamRoles } from './roles';
+import { prepareProtection, protectionTotal, withProtection, type ProtectionEdits } from './protection';
 import { analyzeTimeline, formatMatchClock, type TimelineAnalysisOptions } from './timeline';
 import { CORE_WEIGHTS, SPECIALTY_WEIGHT, SPECIALTY_WEIGHTS, type V2Weights } from './weights';
 
@@ -16,13 +17,13 @@ export interface ScoringOptions extends TimelineAnalysisOptions {
   version?: ScoringVersion;
   roleWeights?: AppConfig['roleWeights'];
   roleCalibration?: AppConfig['roleCalibration'];
-  mvpExemption?: boolean;
   billingConfig?: Pick<AppConfig, 'amounts' | 'features'>;
   consecutiveLossesBefore?: number;
   allowStructuralPanelFallback?: boolean;
   requireCompleteEvidence?: boolean;
   roleOverrides?: Partial<Record<string, Role>>;
   reviews?: ReadonlyMap<string, PlayAdjustment>;
+  protection?: ProtectionEdits;
 }
 
 // Reviews are supplied by the host UI only. Snapshot fields are never trusted.
@@ -252,11 +253,7 @@ function settlementMayChange(
         receivers.some((receiver) => receiver.score !== score))) return false;
 
     if (entries.some(({ bound }) => bound[0] <= 115 && bound[1] > 115)) return true;
-    if (eligible.some(({ bound }) => payerTier(bound[0]) !== payerTier(bound[1]))) return true;
-    const request = draft.request;
-    if (request?.kind !== 'exemption') return false;
-    const first = entries.find(({ score }) => score.playerId === request.mvp.playerId)!;
-    return receivers.some((other) => other !== first && other.bound[1] >= first.bound[0]);
+    return eligible.some(({ bound }) => payerTier(bound[0]) !== payerTier(bound[1]));
   }
 
   const possibleLow = eligible.filter(({ bound }) => bound[0] < 70);
@@ -282,8 +279,7 @@ function settlementSignature(draft: ReturnType<typeof evaluateMatch>): string {
   const card = resolveArbitration(draft, { kind: request?.kind === 'unanimousVote' ? 'unanimousApproval' : 'useDefault' });
   return JSON.stringify({
     kind: draft.kind,
-    request: request?.kind === 'unanimousVote' ? [request.verdict, request.subject.playerId] :
-      request?.kind === 'exemption' ? [request.kind, request.mvp.playerId, request.candidates.map((p) => p.playerId)] : null,
+    request: request ? [request.verdict, request.subject.playerId] : null,
     payments: card.payments.map((p) => [p.payer.playerId, p.eligibleRecipients.map((r) => r.playerId), p.amountYuan, p.packetCount]),
   });
 }
@@ -300,7 +296,6 @@ function evidenceSensitivity(
   const baseConfig = options.billingConfig ?? DEFAULT_BILLING;
   const config = { ...baseConfig, features: {
     ...baseConfig.features,
-    mvpExemption: options.mvpExemption ?? baseConfig.features.mvpExemption,
     highlightImmunity: options.highlightImmunity ?? baseConfig.features.highlightImmunity,
   } };
   const build = (scores: PlayerScore[]) => evaluateMatch({
@@ -372,8 +367,8 @@ function panelIntegrityReasons(players: MatchPlayer[]): string[] {
   const shielding = players.filter(({ stats }) => validPanelValue(stats.allyShielding)).length;
   const protection = players.filter(({ stats }) => validPanelValue(stats.challenges?.effectiveHealAndShielding)).length;
   const uneven = (count: number) => count > 0 && count < players.length;
-  if (uneven(healing) || uneven(shielding) ||
-      (uneven(protection) && (healing !== players.length || shielding !== players.length))) {
+  if ((uneven(healing) || uneven(shielding) || uneven(protection)) &&
+      !players.every(p => protectionTotal(p.stats) !== null)) {
     reasons.push('队友治疗/护盾数据单边缺失');
   }
   return reasons;
@@ -392,9 +387,10 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
   }
 
   // Imported snapshots may arrive in a different order than provider-normalized snapshots.
+  const protection = prepareProtection(match, options.protection, options.roleOverrides);
   match = {
     ...match,
-    players: [...match.players].sort((a, b) => a.participantId - b.participantId || compareId(a.playerId, b.playerId)),
+    players: [...protection.players].sort((a, b) => a.participantId - b.participantId || compareId(a.playerId, b.playerId)),
     timeline: match.timeline ? {
       frames: [...match.timeline.frames].sort((a, b) => a.timestampMs - b.timestampMs),
       events: [...match.timeline.events].sort(sortEvents),
@@ -418,7 +414,7 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
         : '本局按结算面板算分，未含时间轴（孤身脱节与高光免死未评）');
     }
     if (match.players.every(({ stats }) => stats.allyHealing == null && stats.allyShielding == null &&
-        stats.challenges?.effectiveHealAndShielding == null)) {
+        protectionTotal(stats) === null)) {
       for (const metric of ['allyProtection', 'healing', 'shielding'] as const) omissions.add(metric);
       structuralOmissions.push('未含队友治疗/护盾数据');
     }
@@ -445,6 +441,9 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
     const rawBeforeCalibration = dimensions.reduce((sum, d) => sum + d.contribution, 0);
     const player = assessment.player;
     const review = acceptedReview(options.reviews?.get(player.playerId));
+    const reviewed = protection.reviewed.has(player.playerId);
+    const display = reviewed ? withProtection(player, options.protection?.get(player.playerId)).stats : player.stats;
+    const total = protectionTotal(display);
     const isolatedDeathAtMs = timeline.isolatedDeathByParticipantId.get(player.participantId) ?? null;
     const positive = [...dimensions].filter((d) => d.contribution >= .008)
       .sort((a, b) => b.contribution - a.contribution)[0];
@@ -462,6 +461,9 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
       role: assessment.role ?? 'MIDDLE', roleKnown: assessment.role !== undefined,
       archetype: assessment.archetype ? ARCHETYPE_LABELS[assessment.archetype] : undefined,
       ...(review && { review }),
+      ...((reviewed || total !== null || display.allyHealing != null || display.allyShielding != null) && {
+        protection: { healing: display.allyHealing, shielding: display.allyShielding, total, reviewed },
+      }),
       normalizedScore: Math.round((values[i]! + (review?.delta ?? 0)) * 10) / 10,
       absoluteScore: Math.round((50 + 50 * p.absolute[1]) * 10) / 10,
       evidenceCoverage: p.coverage,
@@ -477,7 +479,7 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
 
   const reasons: string[] = [];
   if ((options.requireCompleteEvidence || options.allowStructuralPanelFallback) && ours.length === 5 && theirs.length === 5) {
-    reasons.push(...panelIntegrityReasons(match.players));
+    reasons.push(...panelIntegrityReasons(protection.integrity));
   }
   if (!knownTeams) reasons.push('无法核实我方阵营或胜负');
   if (match.timeline && !match.timeline.frames.length) reasons.push('时间轴存在，缺少可核对的对局帧');
@@ -493,6 +495,7 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
   return {
     scores, highlights: timeline.highlights, algorithmVersion: 'v2',
     ...(structuralOmissions.length ? { structuralOmissions } : {}),
+    ...(protection.notice && { protectionNotice: protection.notice }),
     ...(knownTeams ? {} : { resultKnown: false }),
     billingEligibility: { eligible: reasons.length === 0, roleConflict, reasons },
   };

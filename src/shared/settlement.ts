@@ -32,6 +32,13 @@ export interface PlayAdjustment {
 
 export interface PlayerScore extends MatchPlayerRef {
   review?: PlayAdjustment;
+  /** Approved values stay on the scorecard, never in the captured match. */
+  protection?: {
+    healing: number | null;
+    shielding: number | null;
+    total: number | null;
+    reviewed: boolean;
+  };
   role: Role;
   /** Team-normalized performance before applying billing immunity. */
   normalizedScore: number;
@@ -60,6 +67,7 @@ export interface MatchHighlight {
 }
 
 export interface ScoredMatch {
+  protectionNotice?: string;
   algorithmVersion?: ScoringVersion;
   resultKnown?: boolean;
   structuralOmissions?: string[];
@@ -96,17 +104,17 @@ export interface VerdictCard {
   title: string;
   summary: string;
   highlights: MatchHighlight[];
-  exemptedPlayer: MatchPlayerRef | null;
   payments: RedPacketInstruction[];
   totalPoolYuan: number;
 }
 
-export type ArbitrationRequest =
-  | { kind: 'exemption'; mvp: MatchPlayerRef; candidates: MatchPlayerRef[] }
-  | { kind: 'unanimousVote'; verdict: 'offset' | 'atonement'; subject: MatchPlayerRef };
+export type ArbitrationRequest = {
+  kind: 'unanimousVote';
+  verdict: 'offset' | 'atonement';
+  subject: MatchPlayerRef;
+};
 
 export type ArbitrationDecision =
-  | { kind: 'exemptPlayer'; playerId: string }
   | { kind: 'unanimousApproval' }
   | { kind: 'useDefault' };
 

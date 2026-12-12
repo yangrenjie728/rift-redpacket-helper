@@ -1,0 +1,14 @@
+.protection-panel, .protection-image { display: grid; gap: 9px; grid-template-columns: minmax(0,1fr); }
+.protection-panel { font-size: 14px; }
+.protection-panel .spread { flex-wrap: wrap; gap: 8px; }
+.protection-panel .protection-total { background: var(--green-soft); color: var(--green); border-radius: 9px; padding: 8px 10px; }
+.protection-image { background: var(--surface); padding: 12px; border-radius: 12px; }
+.protection-line { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr)); align-items: center; gap: 7px; }
+.protection-line :is(strong,small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.protection-line small { color: var(--muted); font-size: 11px; }
+.protection-line input { width: 100%; min-width: 0; padding: 7px 6px; font-variant-numeric: tabular-nums; }
+.protection-match { display: grid; gap: 4px; font-size: 13px; }
+.protection-match select { min-width: 0; max-width: 100%; }
+.protection-preview { position: relative; }
+.protection-preview canvas { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+.protection-preview i { position: absolute; pointer-events: none; background: #151515; }

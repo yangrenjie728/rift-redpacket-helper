@@ -18,7 +18,6 @@ function nickname(player: MatchPlayerRef) {
 function namesFor(card: VerdictCard) {
   const board = card.scoreBoard ?? [];
   const refs = [...board, ...card.payments.flatMap(p => [p.payer, ...p.eligibleRecipients])];
-  if (card.exemptedPlayer) refs.push(card.exemptedPlayer);
   const players = [...new Map(refs.map(p => [p.playerId, p])).values()];
   return (player: MatchPlayerRef) => {
     const name = nickname(player);
@@ -44,9 +43,8 @@ function payments(card: VerdictCard, name: ReturnType<typeof namesFor>, action: 
   });
 }
 
-function reasonFor(card: VerdictCard, name: ReturnType<typeof namesFor>) {
+function reasonFor(card: VerdictCard) {
   if (card.evidenceNotice) return `证据不足，${truncate(card.evidenceNotice, 90)}`;
-  if (card.exemptedPlayer) return `MVP 豁免了${name(card.exemptedPlayer)}，${card.payments.length ? '其他人不用补差价' : '无人需发包'}`;
   if (card.kind === 'fuse') return '连跪熔断，赢一局后恢复';
   if (card.kind === 'peaceful' && card.scoreBoard?.length === 5) {
     const scores = card.scoreBoard;
@@ -57,10 +55,7 @@ function reasonFor(card: VerdictCard, name: ReturnType<typeof namesFor>) {
   }
   if (!card.payments.length) return truncate(card.summary, 90);
   if (card.kind === 'atonement' || card.kind === 'offset') return '其余 4 人全票通过';
-  if (card.kind === 'carry') {
-    const reason = card.summary.includes('超时') ? '超时未豁免' : card.summary.includes('已关闭') ? '豁免已关闭' : 'MVP 未豁免';
-    return reason + '，低于 85 分按档计费，超过 115 分可抢';
-  }
+  if (card.kind === 'carry') return '低于 85 分按档计费，超过 115 分可抢';
   return '';
 }
 
@@ -77,7 +72,7 @@ export function wechatReport(card: VerdictCard, options: { mode?: 'replay' | 'sc
     preview && `【${preview} · 仅供参考，不发包】`,
     `${round}${result(card)} · ${preview ? '模拟' : ''}${amount}`,
     ...payments(card, name, preview ? '模拟' : '发'),
-    reasonFor(card, name),
+    reasonFor(card),
     card.panelNote && truncate(card.panelNote, 90),
     card.scoreBoard?.some(p => p.projection) && '五人评分 · 只列主要加扣项',
     ...(card.scoreBoard ?? []).map(scoreLine),
@@ -89,36 +84,23 @@ export function wechatBallot(draft: BillingDraft, round: number): string {
   if (draft.previewOnly) return '离线复盘，仅供参考，不投票、不发包';
   if (!request || deadlineMs === null || draft.lockedCard) return '本局无需投票';
   const deadline = new Date(deadlineMs).toTimeString().slice(0, 8);
-  const card = resolveArbitration(draft, request.kind === 'exemption'
-    ? { kind: 'useDefault' } : { kind: 'unanimousApproval' });
+  const card = resolveArbitration(draft, { kind: 'unanimousApproval' });
   const name = namesFor(card);
   const scores = card.scoreBoard ?? draft.scored.scores;
   const lines = [`第${round}局 · ${result(card)} · 待定，先别发包`, `${deadline} 截止，房主按群里回复记录`];
-  if (request.kind === 'exemption') {
-    const candidates = request.candidates.map(p => card.payments.some(item => item.payer.playerId === p.playerId)
-      ? name(p) : `${name(p)}（0元）`);
-    lines.push(
-      `仅 MVP ${name(request.mvp)} 可免 1 人，请回复“${candidates.join('”、“')}”或“跳过”`,
-      `免谁就减谁的金额。跳过或超时不豁免，共${card.totalPoolYuan}元`,
-      ...payments(card, name, '拟发'),
-      scores.some(p => p.projection) ? '五人评分 · 只列主要加扣项' : '',
-      ...scores.map(scoreLine),
-    );
-  } else {
-    const subject = scores.find(p => p.playerId === request.subject.playerId);
-    const why = subject && subject.normalizedScore < 70 ? '低于 70 分'
-      : subject?.isolatedDeathAtMs != null ? `${formatMatchClock(subject.isolatedDeathAtMs)} 孤身脱节阵亡` : '';
-    const immune = request.verdict === 'offset' ? scores.filter(p => p.hasImmunity) : [];
-    lines.push(
-      subject ? scoreLine(subject) : name(request.subject),
-      why,
-      `${name(request.subject)} 不投票，其他 4 人请各回“同意”或“不同意”`,
-      immune.length ? `${immune.map(name).join('、')} 高光免死，仍需投票` : '',
-      card.totalPoolYuan ? `4/4 全票才发${request.verdict === 'offset' ? '安慰包' : '赎罪包'}，共${card.totalPoolYuan}元。到点未全票就 0 元免单`
-        : `到点未全票就 0 元免单。即使全票也不发包（${immune.length === 4 ? '四人均免死' : '本档为 0 元'}）`,
-      ...payments(card, name, '拟发'),
-    );
-  }
+  const subject = scores.find(p => p.playerId === request.subject.playerId);
+  const why = subject && subject.normalizedScore < 70 ? '低于 70 分'
+    : subject?.isolatedDeathAtMs != null ? `${formatMatchClock(subject.isolatedDeathAtMs)} 孤身脱节阵亡` : '';
+  const immune = request.verdict === 'offset' ? scores.filter(p => p.hasImmunity) : [];
+  lines.push(
+    subject ? scoreLine(subject) : name(request.subject),
+    why,
+    `${name(request.subject)} 不投票，其他 4 人请各回“同意”或“不同意”`,
+    immune.length ? `${immune.map(name).join('、')} 高光免死，仍需投票` : '',
+    card.totalPoolYuan ? `4/4 全票才发${request.verdict === 'offset' ? '安慰包' : '赎罪包'}，共${card.totalPoolYuan}元。到点未全票就 0 元免单`
+      : `到点未全票就 0 元免单。即使全票也不发包（${immune.length === 4 ? '四人均免死' : '本档为 0 元'}）`,
+    ...payments(card, name, '拟发'),
+  );
   if (card.panelNote) lines.push(truncate(card.panelNote, 90));
   return lines.filter(Boolean).join('\n');
 }

@@ -138,7 +138,7 @@ function ReviewEditor({ snapshot, score, onChange, disabled, onHold }: Omit<Prop
           placeholder="例如，18 分钟大招击飞三人，掩护 AD 撤退。31 分钟独自追击阵亡，随后对方拿到大龙。" />
       </label>
       <div className="spread play-submit">
-        <span className="fine-print">点击后通过本机已登录的 Codex 发送该队友的脱敏战绩、时间线摘要和补充内容。请用英雄名，勿填真实姓名、账号或密钥。</span>
+        <span className="fine-print">点击后将通过已登录的 Codex 发送该队友的脱敏战绩、已核对的保护数据、时间线摘要和补充内容。请用英雄名，勿填真实姓名、账号或密钥。</span>
         <button type="button" className="btn primary" disabled={!note.trim() || pending} onClick={judge}>
           {pending ? '判分中…' : '请 AI 判分'}
         </button>

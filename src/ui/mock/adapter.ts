@@ -57,7 +57,7 @@ export interface DemoScenario {
   /** 公审 / 安慰包当事人下标。 */
   subjectIndex: number | null;
   highlights: MatchHighlight[];
-  arbitration: 'none' | 'exemption' | 'vote';
+  arbitration: 'none' | 'vote';
 }
 
 const highlight = (timestampMs: number, description: string): MatchHighlight => ({ timestampMs, description });
@@ -99,7 +99,7 @@ export const SCENARIOS: DemoScenario[] = [
     id: 'carry',
     label: '双核带飞',
     caption: '赢 · 收款组 >115 与付款组 <85 同时成立',
-    flow: '豁免局 · 5 分钟仲裁',
+    flow: '带飞局 · 按分数直接结算',
     kind: 'carry',
     won: true,
     scores: [78, 128, 121, 111, 62],
@@ -110,7 +110,7 @@ export const SCENARIOS: DemoScenario[] = [
       highlight(1_560_000, '26:00 模拟打野经济落后时抢下大龙，触发高光免死金牌'),
       highlight(1_920_000, '32:00 打野 / 中双双 >115 分，上单微躺、辅助成突破口'),
     ],
-    arbitration: 'exemption',
+    arbitration: 'none',
   },
   {
     id: 'offset',
@@ -166,7 +166,6 @@ export const findScenario = (id: string): DemoScenario =>
   SCENARIOS.find((scenario) => scenario.id === id) ?? SCENARIOS[0]!;
 
 export interface DemoFeatures {
-  mvpExemption: boolean;
   highlightImmunity: boolean;
   losingStreakFuse: boolean;
 }
@@ -200,14 +199,6 @@ export function buildScoredMatch(scenario: DemoScenario, features: DemoFeatures)
 }
 
 export function buildArbitrationRequest(scenario: DemoScenario): ArbitrationRequest | null {
-  if (scenario.arbitration === 'exemption') {
-    const mvpIndex = scenario.scores.indexOf(Math.max(...scenario.scores));
-    const candidates = scenario.scores
-      .map((score, index) => ({ score, index }))
-      .filter(({ score }) => score < 85)
-      .map(({ index }) => index);
-    return { kind: 'exemption', mvp: ref(mvpIndex), candidates: refs(candidates) };
-  }
   if (scenario.arbitration === 'vote') {
     const subject = scenario.subjectIndex ?? 0;
     return {
@@ -282,22 +273,9 @@ export function buildVerdictCard(scenario0: DemoScenario, options: CardBuildOpti
   const scenario = effectiveScenario(scenario0, options.features);
   const { decision, amounts, matchId, timeout } = options;
   let payable: RedPacketInstruction[] = [];
-  let exemptedPlayer: MatchPlayerRef | null = null;
-  const request = buildArbitrationRequest(scenario);
 
   if (scenario.kind === 'carry') {
     payable = carryPayments(scenario, amounts);
-    if (
-      options.features.mvpExemption &&
-      decision.kind === 'exemptPlayer' &&
-      request?.kind === 'exemption'
-    ) {
-      const candidate = request.candidates.find((p) => p.playerId === decision.playerId);
-      if (candidate) {
-        payable = payable.filter((payment) => payment.payer.playerId !== candidate.playerId);
-        exemptedPlayer = candidate;
-      }
-    }
   } else if (
     (scenario.kind === 'atonement' || scenario.kind === 'offset') &&
     decision.kind === 'unanimousApproval'
@@ -313,14 +291,9 @@ export function buildVerdictCard(scenario0: DemoScenario, options: CardBuildOpti
   if (scenario.kind === 'fuse') {
     summary = '连跪熔断生效，本局免单；复盘与名场面照常记录。';
   } else if (scenario.kind === 'carry') {
-    const tierZero = amounts.lightYuan === 0 && amounts.heavyYuan === 0;
-    summary = exemptedPlayer
-      ? `MVP ${request?.kind === 'exemption' ? request.mvp.displayName : ''} 使用豁免牌免除 ${exemptedPlayer.displayName}，奖池直接减少对应金额，其余付款人不补差价。`
-      : tierZero
-        ? '当前微躺档与突破口档均为 0 元，本局无红包指令。'
-        : timeout
-          ? '5 分钟超时未指定豁免人，按不豁免锁定，付款组照档位发包。'
-          : `收款组限抢，付款组按 ${amounts.lightYuan} 元 / ${amounts.heavyYuan} 元两档发包；未使用豁免牌。`;
+    summary = totalPoolYuan
+      ? `收款组限抢，付款组按 ${amounts.lightYuan} 元 / ${amounts.heavyYuan} 元两档发包。`
+      : '本局涉及的付款档位为 0 元，全员免单。';
   } else if (voteKind) {
     const approved = decision.kind === 'unanimousApproval';
     summary = approved
@@ -345,7 +318,6 @@ export function buildVerdictCard(scenario0: DemoScenario, options: CardBuildOpti
     title: VERDICT_TITLE[scenario.kind],
     summary,
     highlights: scenario.highlights,
-    exemptedPlayer,
     payments,
     totalPoolYuan,
   };

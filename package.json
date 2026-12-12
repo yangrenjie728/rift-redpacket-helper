@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
-    "test": "tsx --test src/shared/shared.test.ts src/lcu/lcu.test.ts src/scoring/scoring.test.ts src/scoring/explain.test.ts src/billing/billing.test.ts src/notifier/notifier.test.ts src/notifier/wechat.test.ts src/notifier/voting.test.ts src/notifier/opening.test.ts src/ui/runtime/session.test.ts src/ui/runtime/play-context.test.ts src/ui/runtime/ledger.test.ts src/ui/runtime/tauri-bridge.test.ts scripts/calibrate/calibrate.test.ts",
+    "test": "tsx --test src/shared/shared.test.ts src/lcu/lcu.test.ts src/scoring/scoring.test.ts src/scoring/protection.test.ts src/scoring/explain.test.ts src/billing/billing.test.ts src/notifier/notifier.test.ts src/notifier/wechat.test.ts src/notifier/voting.test.ts src/notifier/opening.test.ts src/ui/runtime/session.test.ts src/ui/runtime/play-context.test.ts src/ui/runtime/protection-input.test.ts src/ui/runtime/ledger.test.ts src/ui/runtime/tauri-bridge.test.ts scripts/calibrate/calibrate.test.ts",
     "kook:preview": "tsx src/notifier/kook-preview.ts",
     "calibrate": "tsx scripts/calibrate/calibrate.ts",
     "tauri": "tauri",

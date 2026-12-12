@@ -16,6 +16,7 @@ import type {
 } from '../../shared';
 import { isDemonstrationSnapshot, validateFiveStackMatch, type MatchEligibility } from '../../lcu';
 import { scoreMatch } from '../../scoring';
+import type { ProtectionEdits } from '../../scoring/protection';
 import {
   ARBITRATION_TIMEOUT_MS,
   evaluateMatch,
@@ -116,6 +117,7 @@ export function processMatchSnapshot(params: {
   supplementSession?: SupplementSession;
   roleOverrides?: Partial<Record<string, Role>>;
   reviews?: ReadonlyMap<string, PlayAdjustment>;
+  protection?: ProtectionEdits;
 }): SnapshotIntakeResult {
   const { snapshot, config, consecutiveLossesBefore, nowMs = Date.now() } = params;
   const replay = params.mode === 'replay';
@@ -139,13 +141,13 @@ export function processMatchSnapshot(params: {
     billingConfig: config,
     consecutiveLossesBefore: replay ? 0 : consecutiveLossesBefore,
     roleCalibration: config.roleCalibration,
-    mvpExemption: config.features.mvpExemption,
     roleWeights: config.roleWeights,
     highlightImmunity: config.features.highlightImmunity,
     requireCompleteEvidence: !replay,
     allowStructuralPanelFallback: replay || (snapshot.origin === 'live-lobby' && snapshot.panelOnlyTrusted === true && snapshot.premadeVerified === true),
     roleOverrides: replay ? params.roleOverrides : undefined,
     reviews: params.reviews,
+    protection: params.protection,
   });
 
   const draft = evaluateMatch({
@@ -346,14 +348,6 @@ export function applyRoundSettings(
   return true;
 }
 
-export function currentExemptionSelection(
-  draft: BillingDraft | undefined, selection: { matchId: string; playerId: string } | null,
-): string {
-  const request = draft?.request;
-  return selection && draft?.matchId === selection.matchId && request?.kind === 'exemption' &&
-    request.candidates.some((candidate) => candidate.playerId === selection.playerId) ? selection.playerId : '';
-}
-
 export function votingForGateway(
   binding: { session: VotingSession; epoch: number } | null, eventEpoch: number,
 ): VotingSession | null {
@@ -366,10 +360,7 @@ export function authorizeHostDecision(
   const request = draft.request;
   if (!request || draft.lockedCard || draft.deadlineMs === null || nowMs >= draft.deadlineMs ||
       !hostCanDecide(session)) return false;
-  const legal = decision.kind === 'useDefault' ||
-    (request.kind === 'unanimousVote' && decision.kind === 'unanimousApproval') ||
-    (request.kind === 'exemption' && decision.kind === 'exemptPlayer' &&
-      request.candidates.some((p) => p.playerId === decision.playerId));
+  const legal = decision.kind === 'useDefault' || decision.kind === 'unanimousApproval';
   return legal && (session?.submitHostDecision(decision, nowMs).accepted ?? true);
 }
 
@@ -383,14 +374,10 @@ export function finalizeActiveRound(
   const expired = timedOut || (prev.draft.deadlineMs !== null && nowMs >= prev.draft.deadlineMs);
   const card = resolveArbitration(prev.draft, decision, { nowMs, timedOut: expired });
   const note = expired
-    ? prev.draft.request?.kind === 'exemption'
-      ? '5 分钟超时：未指定豁免人，按不豁免锁定。'
-      : '5 分钟超时：未获 4/4 全票，按 0 元免单锁定。'
-    : card.exemptedPlayer
-      ? 'MVP 豁免牌已使用，奖池直接扣减，其余付款人不补差价。'
-      : prev.draft.request?.kind === 'unanimousVote' && decision.kind === 'unanimousApproval'
-        ? '4/4 全票通过，按通过方案锁定。'
-        : '按默认规则锁定（每局最多 1 次表决）。';
+    ? '5 分钟超时，未获 4/4 全票，按 0 元免单锁定。'
+    : prev.draft.request && decision.kind === 'unanimousApproval'
+      ? '4/4 全票通过，按通过方案锁定。'
+      : '按默认规则锁定（每局最多 1 次表决）。';
   return { ...prev, card, deadlineMs: null, secondsLeft: 0, note };
 }
 

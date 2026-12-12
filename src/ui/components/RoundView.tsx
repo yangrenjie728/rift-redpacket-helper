@@ -54,14 +54,6 @@ export function SimulationControls({ draft, decision, onChange }: {
 }) {
   const request = draft.request;
   if (!request) return null;
-  if (request.kind === 'exemption') return <label className="simulation">
-    <span>模拟 MVP 豁免 1 人</span>
-    <select value={decision.kind === 'exemptPlayer' ? decision.playerId : ''}
-      onChange={(event) => onChange(event.target.value ? { kind: 'exemptPlayer', playerId: event.target.value } : { kind: 'useDefault' })}>
-      <option value="">暂不豁免</option>
-      {request.candidates.map((p) => <option value={p.playerId} key={p.playerId}>{p.displayName}</option>)}
-    </select>
-  </label>;
   return <label className="simulation"><input type="checkbox" checked={decision.kind === 'unanimousApproval'}
     onChange={(event) => onChange(event.target.checked ? { kind: 'unanimousApproval' } : { kind: 'useDefault' })} />模拟全票通过</label>;
 }
@@ -74,41 +66,28 @@ export function ArbitrationCard({ round, allowHost, vote, onDecide }: {
   round: ActiveRound; allowHost: boolean; vote: VotingState | null; onDecide: (decision: ArbitrationDecision) => void;
 }) {
   const request = round.draft.request;
-  const [candidate, setCandidate] = useState('');
   if (!request) return null;
-  const isExemption = request.kind === 'exemption';
   const time = formatArbitrationClock(round.secondsLeft);
-  const proposal = resolveArbitration(round.draft, { kind: isExemption ? 'useDefault' : 'unanimousApproval' });
-  const proposedAmount = (id: string) => proposal.payments.find(p => p.payer.playerId === id)?.amountYuan ?? 0;
+  const proposal = resolveArbitration(round.draft, { kind: 'unanimousApproval' });
   return <section className="card arbitration" aria-label={'第 ' + round.index + ' 局仲裁'}>
     <div className="spread">
       <span className="pill amber">第 {round.index} 局仲裁中</span><b className="clock">{time}</b>
     </div>
     <div className="count-track" aria-hidden="true"><div style={{ transform: 'scaleX(' + round.secondsLeft / 300 + ')' }} /></div>
-    <h1 tabIndex={-1}>{isExemption ? request.mvp.displayName + ' 要免谁的红包？' :
-      request.subject.displayName + (request.verdict === 'atonement' ? ' 需要发赎罪包吗？' : ' 可以收安慰包吗？')}</h1>
+    <h1 tabIndex={-1}>{request.subject.displayName + (request.verdict === 'atonement' ? ' 需要发赎罪包吗？' : ' 可以收安慰包吗？')}</h1>
     <p role="status">{vote?.phase === 'channel'
-      ? '群里正在投票 · 已投 ' + vote.votes.length + '/' + (isExemption ? 1 : 4)
+      ? '群里正在投票 · 已投 ' + vote.votes.length + '/4'
       : allowHost ? '复制到微信群征求意见，再按回复确认。' : '正在连接群投票…'}</p>
     <div className="proposal">
-      <p>{isExemption ? '不豁免或超时' : '其余 4 人全票通过'} · ¥{proposal.totalPoolYuan}
-        {!isExemption && '　未全票或超时 · ¥0'}</p>
+      <p>其余 4 人全票通过 · ¥{proposal.totalPoolYuan}　未全票或超时 · ¥0</p>
       {proposal.payments.map(p => <p key={p.payer.playerId} className="fine-print">
         {p.payer.displayName} 发 ¥{p.amountYuan}（{p.packetCount} 个包） → {p.eligibleRecipients.map(r => r.displayName).join('、')}</p>)}
       {allowHost && <div className="actions"><CopyText label="复制微信投票" deadlineMs={round.draft.deadlineMs ?? undefined} text={wechatBallot(round.draft, round.index)} /></div>}
     </div>
-    {isExemption && <label className="simulation"><span>选择豁免的队友</span>
-      <select disabled={!allowHost} value={candidate} onChange={(event) => setCandidate(event.target.value)}>
-        <option value="">请选择</option>{request.candidates.map((p) => <option key={p.playerId} value={p.playerId}>{p.displayName} · 减 ¥{proposedAmount(p.playerId)}</option>)}
-      </select>
-    </label>}
-    {isExemption && candidate && <p className="fine-print">豁免后奖池 ¥{proposal.totalPoolYuan - proposedAmount(candidate)}，其他人不用补差价。</p>}
     <div className="actions">
-      <button className="btn primary" disabled={!allowHost || (isExemption && !candidate)}
-        onClick={() => onDecide(isExemption ? { kind: 'exemptPlayer', playerId: candidate } : { kind: 'unanimousApproval' })}>
-        {isExemption ? '确认豁免' : '4 人全票通过'}</button>
-      <button className="btn secondary" disabled={!allowHost} onClick={() => onDecide({ kind: 'useDefault' })}>
-        {isExemption ? '维持原奖池' : '本局免单'}</button>
+      <button className="btn primary" disabled={!allowHost}
+        onClick={() => onDecide({ kind: 'unanimousApproval' })}>4 人全票通过</button>
+      <button className="btn secondary" disabled={!allowHost} onClick={() => onDecide({ kind: 'useDefault' })}>本局免单</button>
     </div>
   </section>;
 }
@@ -161,7 +140,6 @@ export function ScoreBoard({ scored, snapshot, overrides, onOverride, previousSc
         const e = explainScore(player);
         const pay = card?.payments.find(p => p.payer.playerId === player.playerId);
         const status = card?.evidenceNotice ? '仅供复盘'
-          : card?.exemptedPlayer?.playerId === player.playerId ? 'MVP 豁免'
           : pay ? (preview ? '模拟 ¥' : '应发 ¥') + pay.amountYuan
           : card?.payments.some(p => p.eligibleRecipients.some(r => r.playerId === player.playerId)) ? preview ? '模拟可抢' : '可抢红包'
           : '';
@@ -191,6 +169,9 @@ export function ScoreBoard({ scored, snapshot, overrides, onOverride, previousSc
           </button>
           <div className={'score-detail ' + (expanded ? 'expanded' : '')} id={detailId} aria-hidden={!expanded} inert={!expanded}>
             <div>
+              {player.protection && <p className="fine-print">
+                {player.protection.reviewed ? '含房主补录' : '战绩面板'} · 队友治疗 {player.protection.healing ?? '未知'} · 队友护盾 {player.protection.shielding ?? '未知'} · 合计 {player.protection.total ?? '待补齐'}
+              </p>}
               {player.review && <p className="fine-print">房主已采纳 · AI 复核 {signed(player.review.delta * 10)}　{player.review.reason}</p>}
               {e ? <ScoreDetails player={player} explanation={e} context={context} />
                 : <p className="muted">{player.roleKnown === false ? '双方分路未核实，不按默认位置解释表现。' : '这份记录只有分数和简评。'}</p>}

@@ -6,7 +6,6 @@
     "consolationPerPlayerYuan": 1
   },
   "features": {
-    "mvpExemption": true,
     "highlightImmunity": true,
     "losingStreakFuse": true
   },

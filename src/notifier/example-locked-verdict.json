@@ -7,7 +7,6 @@
   "highlights": [
     { "timestampMs": 1980000, "description": "33:00 按优先级铁律仅处理突破口，不连环批斗" }
   ],
-  "exemptedPlayer": null,
   "payments": [
     {
       "payer": { "playerId": "p-ad", "displayName": "演示AD" },

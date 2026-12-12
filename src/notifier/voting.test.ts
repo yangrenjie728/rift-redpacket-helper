@@ -30,7 +30,6 @@ const NOW = 1_000;
 const DEADLINE = NOW + VOTING_WINDOW_MS;
 const TOKEN = 'FAKE-TOKEN-NOT-REAL';
 const voteRequest: ArbitrationRequest = { kind: 'unanimousVote', verdict: 'atonement', subject: PLAYERS[3]! };
-const exemptRequest: ArbitrationRequest = { kind: 'exemption', mvp: PLAYERS[1]!, candidates: [PLAYERS[0]!, PLAYERS[4]!] };
 
 function options(overrides: Partial<VotingSessionOptions> = {}): VotingSessionOptions {
   return {
@@ -214,34 +213,19 @@ test('争议局：一票反对立即免单（首票锁定），超时按 useDefa
   assert.deepEqual(s3.getState().decision, { kind: 'useDefault' });
 });
 
-test('豁免局：仅 MVP 可选候选人或跳过，超时与旁人点击都不改结果', async () => {
+test('收到旧版按钮值不会给当事人免单或计入四人表决', async () => {
   const f = defaultFetch();
-  const s = session(options({ request: exemptRequest }), f);
+  const s = session(options(), f);
   await s.start();
-  assert.deepEqual(s.getState().eligiblePlayerIds, ['p1']);
-  const card = cardOf(createCalls(f)[0]!);
-  const buttons = buttonsOf(card);
-  assert.deepEqual(buttons.map((b) => b.text.content), ['豁免 上单', '豁免 辅助', '跳过（不豁免）']);
-  assert.equal(s.handleEvent(click(buttons[0]!.value, '900001'), NOW).reason, 'ignored_not_voter', '仅 MVP');
-  assert.equal(s.handleEvent(click(buttons[0]!.value, '900002'), NOW).reason, 'accepted_locked');
-  assert.deepEqual(s.getState().decision, { kind: 'exemptPlayer', playerId: 'p0' });
-  assert.equal(s.getState().lockedReason, 'exemption');
-  assert.equal(s.handleEvent(click(buttons[1]!.value, '900002'), NOW).accepted, false);
-  assert.equal((await s.settle(finalCard())).status, 'updated');
-
-  const f2 = defaultFetch();
-  const s2 = session(options({ request: exemptRequest, roundId: 'match-skip' }), f2);
-  await s2.start();
-  const skip = buttonsOf(cardOf(createCalls(f2)[0]!))[2]!.value;
-  assert.equal(s2.handleEvent(click(skip, '900002'), NOW).reason, 'accepted_locked');
-  assert.deepEqual(s2.getState().decision, { kind: 'useDefault' });
-  assert.equal(s2.getState().lockedReason, 'skip');
-
-  const f3 = defaultFetch();
-  const s3 = session(options({ request: exemptRequest, roundId: 'match-exempt-timeout' }), f3);
-  await s3.start();
-  assert.deepEqual(s3.tick(DEADLINE + 1).decision, { kind: 'useDefault' });
-  assert.equal(s3.getState().lockedReason, 'timeout');
+  const buttons = buttonsOf(cardOf(createCalls(f)[0]!));
+  assert.deepEqual(buttons.map(b => b.text.content), ['同意发包', '本局免单']);
+  for (const value of ['exempt:p4', 'skip']) {
+    assert.equal(s.handleEvent(click('t05b|match-1|' + CHANNEL + '|' + value, '900002'), NOW).reason,
+      'ignored_unknown_value');
+  }
+  assert.equal(s.getState().phase, 'channel');
+  assert.deepEqual(s.getState().votes, []);
+  assert.equal(s.getState().decision, null);
 });
 
 test('未配置合格映射：不开第二轮、仅 fallback 可房主代点、合法 decision 校验', async () => {
@@ -257,6 +241,7 @@ test('未配置合格映射：不开第二轮、仅 fallback 可房主代点、�
   assert.equal(createCalls(f).length, 0);
   assert.equal((await s.start()).status, 'already_started', '不开第二轮');
   assert.equal(s.handleEvent(click('anything', '900001'), NOW).reason, 'ignored_not_channel', '兜底互斥');
+  // @ts-expect-error Reject an obsolete host choice even if a stale caller sends it.
   assert.equal(s.submitHostDecision({ kind: 'exemptPlayer', playerId: 'p0' }, NOW).reason, 'ignored_illegal_decision');
   assert.equal(s.submitHostDecision({ kind: 'unanimousApproval' }, NOW).reason, 'accepted_locked');
   assert.deepEqual(s.getState().decision, { kind: 'unanimousApproval' });
@@ -268,13 +253,6 @@ test('未配置合格映射：不开第二轮、仅 fallback 可房主代点、�
   assert.deepEqual(settled.state.finalPayload, buildVerdictCardMessage(finalCard(), MAP));
   assert.ok(settled.state.localText!.includes('奖池合计'));
 
-  const f2 = defaultFetch();
-  const s2 = session(options({ request: exemptRequest, userIdsByPlayerId: {}, roundId: 'match-fallback-exempt' }), f2);
-  await s2.start();
-  assert.equal(s2.submitHostDecision({ kind: 'unanimousApproval' }, NOW).reason, 'ignored_illegal_decision');
-  assert.equal(s2.submitHostDecision({ kind: 'exemptPlayer', playerId: 'unknown' }, NOW).reason, 'ignored_illegal_decision');
-  assert.equal(s2.submitHostDecision({ kind: 'exemptPlayer', playerId: 'p4' }, NOW).reason, 'accepted_locked');
-  assert.deepEqual(s2.getState().decision, { kind: 'exemptPlayer', playerId: 'p4' });
   const f3 = defaultFetch();
   const s3 = session(options({ userIdsByPlayerId: {}, roundId: 'match-fallback-timeout' }), f3);
   await s3.start();
@@ -563,19 +541,14 @@ test('P0-9 公审或功过相抵当事人没绑定时，四名合资格投票人
   }
 });
 
-test('R2 P0-9 MVP 豁免局仅安全区无投票权队友未绑定时，仍正常发布频道投票卡不放行房主代点', async () => {
-  const { p2: _safeZoneTeammate, ...withoutSafeZone } = MAP;
+test('四人表决不能忽略缺失的投票人映射', async () => {
+  const { p2: _missing, ...incomplete } = MAP;
   const f = defaultFetch();
-  const vote = session(options({
-    request: exemptRequest,
-    userIdsByPlayerId: withoutSafeZone,
-    roundId: 'match-exempt-partial-map',
-  }), f);
-  const res = await vote.start();
-  assert.equal(res.status, 'published');
-  assert.equal(res.state.phase, 'channel');
-  assert.equal(createCalls(f).length, 1);
-  assert.deepEqual(res.state.eligiblePlayerIds, ['p1']);
+  const s = session(options({ userIdsByPlayerId: incomplete }), f);
+  assert.equal((await s.start()).status, 'fallback_unpublished');
+  assert.equal(createCalls(f).length, 0);
+  assert.equal(s.submitHostDecision({ kind: 'useDefault' }, NOW).reason, 'accepted_locked');
+  assert.deepEqual(s.getState().decision, { kind: 'useDefault' });
 });
 
 test('功过相抵投票卡同步免死与实付金额，免死队友仍须投出关键第四票', async () => {

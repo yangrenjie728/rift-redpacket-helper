@@ -164,7 +164,7 @@ test('仅按验证过的数字 KOOK 映射 @ 付款人，防 all/here 假提及�
 });
 
 test('免单局仍产卡，付款指令栏与奖池写明免单', () => {
-  const card = makeCard({ payments: [], totalPoolYuan: 0, exemptedPlayer: null, kind: 'peaceful' });
+  const card = makeCard({ payments: [], totalPoolYuan: 0, kind: 'peaceful' });
   const cards = buildVerdictCardMessage(card);
   assert.equal(cards.length, 1);
   const content = contentOf(cards);

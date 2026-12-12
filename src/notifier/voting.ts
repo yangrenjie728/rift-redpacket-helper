@@ -90,7 +90,7 @@ export interface VotingVote {
   value: string;
   choice: VotingChoiceKind;
 }
-export type VotingChoiceKind = 'approve' | 'reject' | 'exempt' | 'skip';
+export type VotingChoiceKind = 'approve' | 'reject';
 
 export interface VotingState {
   roundId: string;
@@ -153,7 +153,6 @@ export interface VotingSession {
 
 interface Choice {
   kind: VotingChoiceKind;
-  playerId?: string;
 }
 interface ExpectedButton {
   value: string;
@@ -224,11 +223,7 @@ export function createVotingSession(
 
   const buttons: VotingCardButton[] = [];
   const lines: string[] = [];
-  let title: string;
-  let theme: VotingCardButton['theme'];
-
   const ids = new Set(players.map((p) => p.playerId));
-  const byId = new Map(players.map((p) => [p.playerId, p]));
   const validSetup = typeof roundId === 'string' && roundId.length > 0
     && NUMERIC_ID.test(channelId)
     && typeof botToken === 'string' && botToken.length > 0
@@ -240,67 +235,44 @@ export function createVotingSession(
     return typeof id === 'string' && NUMERIC_ID.test(id) ? id : null;
   };
 
-  if (request.kind === 'unanimousVote') {
-    title = request.verdict === 'atonement' ? '战犯公审 · 5 分钟投票' : '功过相抵 · 5 分钟投票';
-    theme = 'warning';
-    const others = players.filter((p) => p.playerId !== request.subject.playerId);
-    lines.push(`${playerDisplayName(request.subject.displayName)} 是当事人，其他 4 人各投一票，投完不能改。`);
-    const subjectScore = scored?.scores.find((p) => p.playerId === request.subject.playerId);
-    if (subjectScore) {
-      const trigger = subjectScore.normalizedScore < 70 ? '归一化分低于 70' : '终局孤身脱节';
-      const evidence = subjectScore.reasons?.find((r) => r.includes(
-        subjectScore.normalizedScore < 70 ? '扣分' : '脱节'));
-      lines.push(`触发规则 · ${trigger}${evidence ? ` · ${evidence}` : ''}`);
-    }
-    let zeroPool = false;
-    if (amounts && request.verdict === 'atonement') {
-      zeroPool = amounts.atonementYuan === 0;
-      lines.push(zeroPool ? '赎罪包额度为 0 元，通过后也无需发包。'
-        : `通过后 · ${playerDisplayName(request.subject.displayName)} 发 ${amounts.atonementYuan} 元 / 4 包，限其余四人抢。`);
-    } else if (amounts) {
-      const { payers, immune } = consolationPlan(others, scored?.scores ?? []);
-      const amount = amounts.consolationPerPlayerYuan;
-      zeroPool = !payers.length || amount === 0;
-      if (!amount) lines.push('安慰包额度为 0 元，通过后也无需发包。');
-      else if (!payers.length) lines.push('四名队友均高光免死，通过后也无需发包（共 0 元）。');
-      else {
-        if (immune.length) lines.push(`${immune.map((p) => playerDisplayName(p.displayName)).join('、')} 高光免死，仍需投票，无需发包。`);
-        lines.push(`通过后 · ${payers.length} 人各发 ${amount} 元给 ${playerDisplayName(request.subject.displayName)}（共 ${payers.length * amount} 元）。`);
-      }
-    }
-    if (!zeroPool) lines.push('4 人都同意才发包。有人点免单，或者 5 分钟内没凑齐 4 票，这把就不用发。');
-    for (const player of others) {
-      const kookUserId = mappedId(player.playerId);
-      if (!kookUserId) { setupError = 'mapping_invalid'; continue; }
-      voters.push({ playerId: player.playerId, kookUserId, displayName: player.displayName });
-    }
-    if (others.length !== 4 || voters.length !== 4 || byId.get(request.subject.playerId) === undefined) {
-      setupError = 'mapping_invalid';
-    }
-    buttons.push(addButton('approve', zeroPool ? '同意判定' : '同意发包', { kind: 'approve' }, 'primary'));
-    buttons.push(addButton('reject', '本局免单', { kind: 'reject' }, 'danger'));
-  } else {
-    title = '带飞局 · 5 分钟 MVP 豁免';
-    theme = 'info';
-    const mvp = byId.get(request.mvp.playerId);
-    const kookUserId = mvp ? mappedId(mvp.playerId) : null;
-    lines.push(`MVP ${playerDisplayName(request.mvp.displayName)} 可以选 1 名队友免发，也可以跳过。5 分钟没选就照常结算。`);
-    if (scored) lines.push('触发规则 · 胜局同时存在 >115 分收款组和 <85 分付款组。');
-    if (amounts && scored) {
-      const recipients = scored.scores.filter((p) => p.normalizedScore > 115).map((p) => playerDisplayName(p.displayName));
-      lines.push(`付款 · 候选人按微躺 ${amounts.lightYuan} 元 / 突破口 ${amounts.heavyYuan} 元发包，限 ${recipients.join('、')} 抢。豁免后直接扣减对应金额。`);
-    }
-    if (!mvp || !kookUserId) setupError = 'mapping_invalid';
-    else voters.push({ playerId: mvp.playerId, kookUserId, displayName: mvp.displayName });
-    for (const candidate of request.candidates) {
-      if (!byId.has(candidate.playerId)) { setupError = 'mapping_invalid'; continue; }
-      buttons.push(addButton(`exempt:${candidate.playerId}`, `豁免 ${playerDisplayName(candidate.displayName)}`, { kind: 'exempt', playerId: candidate.playerId }, 'primary'));
-    }
-    if (new Set(request.candidates.map((c) => c.playerId)).size !== request.candidates.length) {
-      setupError = 'mapping_invalid';
-    }
-    buttons.push(addButton('skip', '跳过（不豁免）', { kind: 'skip' }, 'secondary'));
+  let title = request.verdict === 'atonement' ? '战犯公审 · 5 分钟投票' : '功过相抵 · 5 分钟投票';
+  const theme = 'warning';
+  const others = players.filter((p) => p.playerId !== request.subject.playerId);
+  lines.push(`${playerDisplayName(request.subject.displayName)} 是当事人，其他 4 人各投一票，投完不能改。`);
+  const subjectScore = scored?.scores.find((p) => p.playerId === request.subject.playerId);
+  if (subjectScore) {
+    const trigger = subjectScore.normalizedScore < 70 ? '归一化分低于 70' : '终局孤身脱节';
+    const evidence = subjectScore.reasons?.find((r) => r.includes(
+      subjectScore.normalizedScore < 70 ? '扣分' : '脱节'));
+    lines.push(`触发规则 · ${trigger}${evidence ? ` · ${evidence}` : ''}`);
   }
+  let zeroPool = false;
+  if (amounts && request.verdict === 'atonement') {
+    zeroPool = amounts.atonementYuan === 0;
+    lines.push(zeroPool ? '赎罪包额度为 0 元，通过后也无需发包。'
+      : `通过后 · ${playerDisplayName(request.subject.displayName)} 发 ${amounts.atonementYuan} 元 / 4 包，限其余四人抢。`);
+  } else if (amounts) {
+    const { payers, immune } = consolationPlan(others, scored?.scores ?? []);
+    const amount = amounts.consolationPerPlayerYuan;
+    zeroPool = !payers.length || amount === 0;
+    if (!amount) lines.push('安慰包额度为 0 元，通过后也无需发包。');
+    else if (!payers.length) lines.push('四名队友均高光免死，通过后也无需发包（共 0 元）。');
+    else {
+      if (immune.length) lines.push(`${immune.map((p) => playerDisplayName(p.displayName)).join('、')} 高光免死，仍需投票，无需发包。`);
+      lines.push(`通过后 · ${payers.length} 人各发 ${amount} 元给 ${playerDisplayName(request.subject.displayName)}（共 ${payers.length * amount} 元）。`);
+    }
+  }
+  if (!zeroPool) lines.push('4 人都同意才发包。有人点免单，或者 5 分钟内没凑齐 4 票，这把就不用发。');
+  for (const player of others) {
+    const kookUserId = mappedId(player.playerId);
+    if (!kookUserId) { setupError = 'mapping_invalid'; continue; }
+    voters.push({ playerId: player.playerId, kookUserId, displayName: player.displayName });
+  }
+  if (others.length !== 4 || voters.length !== 4 || !ids.has(request.subject.playerId)) {
+    setupError = 'mapping_invalid';
+  }
+  buttons.push(addButton('approve', zeroPool ? '同意判定' : '同意发包', { kind: 'approve' }, 'primary'));
+  buttons.push(addButton('reject', '本局免单', { kind: 'reject' }, 'danger'));
   const mappedPlayers = players.flatMap(({ playerId }) => {
     const userId = mappedId(playerId);
     return userId === null ? [] : [userId];
@@ -469,14 +441,7 @@ export function createVotingSession(
 
   function legalDecision(candidate: ArbitrationDecision): boolean {
     if (!candidate || typeof candidate !== 'object') return false;
-    if (candidate.kind === 'useDefault') return true;
-    if (candidate.kind === 'unanimousApproval') return request.kind === 'unanimousVote';
-    if (candidate.kind === 'exemptPlayer') {
-      return request.kind === 'exemption'
-        && typeof candidate.playerId === 'string'
-        && request.candidates.some((c) => c.playerId === candidate.playerId);
-    }
-    return false;
+    return candidate.kind === 'useDefault' || candidate.kind === 'unanimousApproval';
   }
 
   function handleEvent(event: KookButtonClickEvent, at = Date.now()): VotingActionResult {
@@ -504,19 +469,11 @@ export function createVotingSession(
       lock({ kind: 'useDefault' }, 'rejected');
       return { accepted: true, reason: 'accepted_locked', state: snapshot() };
     }
-    if (button.choice.kind === 'approve') {
-      if (votes.length === 4) {
-        lock({ kind: 'unanimousApproval' }, 'all_approved');
-        return { accepted: true, reason: 'accepted_locked', state: snapshot() };
-      }
-      return { accepted: true, reason: 'accepted_pending', state: snapshot() };
+    if (votes.length === 4) {
+      lock({ kind: 'unanimousApproval' }, 'all_approved');
+      return { accepted: true, reason: 'accepted_locked', state: snapshot() };
     }
-    if (button.choice.kind === 'exempt') {
-      lock({ kind: 'exemptPlayer', playerId: button.choice.playerId! }, 'exemption');
-    } else {
-      lock({ kind: 'useDefault' }, 'skip');
-    }
-    return { accepted: true, reason: 'accepted_locked', state: snapshot() };
+    return { accepted: true, reason: 'accepted_pending', state: snapshot() };
   }
 
   function submitHostDecision(candidate: ArbitrationDecision, at = Date.now()): VotingActionResult {

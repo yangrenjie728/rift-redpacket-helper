@@ -11,7 +11,7 @@ test('startup config uses the PRD defaults and accepts a local override', () => 
 
   const custom = AppConfigSchema.parse({
     amounts: { lightYuan: 1, heavyYuan: 3 },
-    features: { mvpExemption: false },
+    features: { mvpExemption: false, losingStreakFuse: false },
     kook: { botToken: 'test-token', channelId: '12345' },
   });
 
@@ -21,7 +21,9 @@ test('startup config uses the PRD defaults and accepts a local override', () => 
     atonementYuan: 5,
     consolationPerPlayerYuan: 1,
   });
-  assert.equal(custom.features.mvpExemption, false);
+  assert.deepEqual(custom.features, { highlightImmunity: true, losingStreakFuse: false });
+  assert.deepEqual(AppConfigSchema.parse({ features: { mvpExemption: true } }), defaults);
+  assert.equal(AppConfigSchema.safeParse({ features: { invalid: true } }).success, false);
   assert.equal(custom.features.highlightImmunity, true);
   assert.deepEqual(custom.kook?.userIdsByPlayerId, {});
 });

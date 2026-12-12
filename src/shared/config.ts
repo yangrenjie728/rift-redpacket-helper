@@ -53,10 +53,13 @@ const RoleWeightsSchema = z.record(
 export const AppConfigSchema = z.object({
   amounts: NightAmountsSchema.prefault({}),
   features: z.object({
-    mvpExemption: z.boolean().default(true),
+    // Accept saved preferences from older desktop versions, then drop the retired switch.
+    mvpExemption: z.boolean().optional(),
     highlightImmunity: z.boolean().default(true),
     losingStreakFuse: z.boolean().default(true),
-  }).strict().prefault({}),
+  }).strict().transform(({ highlightImmunity, losingStreakFuse }) => ({
+    highlightImmunity, losingStreakFuse,
+  })).prefault({}),
   copyToClipboard: z.boolean().default(true),
   kook: KookConfigSchema.optional(),
   roleWeights: RoleWeightsSchema.optional(),

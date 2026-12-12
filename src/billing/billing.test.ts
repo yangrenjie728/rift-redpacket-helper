@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import sample from '../shared/mock-match.json';
 import { scoreMatch } from '../scoring';
+import { compareMvp } from './rules';
 import {
   AppConfigSchema,
   ROLES,
@@ -67,45 +68,30 @@ test('铁律 2（缺一侧即归零）：胜局只有 >115 或只有 <85 一律�
   assert.equal(onlyLow.lockedCard?.totalPoolYuan, 0);
 });
 
-test('铁律 1 & 3（固定两档 + MVP 豁免直接缩奖池不补差价 + 豁免后无人付款转免单）', () => {
+test('带飞局固定两档直接锁单，旧开关及过期请求不能改变账单', () => {
   const now = 1_000_000;
   const draft = evaluateMatch({
     matchId: 'm3',
     won: true,
     // p2(126) & p3(118) 收款；p1(78) 微躺 2 元，p5(68) 突破口 5 元
     scored: makeScored([78, 126, 118, 110, 68]),
-    config: defaultConfig,
+    config: AppConfigSchema.parse({ features: { mvpExemption: true } }),
     consecutiveLossesBefore: 2,
     nowMs: now,
   });
   assert.equal(draft.kind, 'carry');
   assert.equal(draft.nextConsecutiveLosses, 0); // 胜局重置连败
-  assert.equal(draft.deadlineMs, now + ARBITRATION_TIMEOUT_MS);
-  assert.equal(draft.request?.kind, 'exemption');
-  if (draft.request?.kind === 'exemption') {
-    assert.equal(draft.request.mvp.playerId, 'p2');
-    assert.deepEqual(draft.request.candidates.map((c) => c.playerId), ['p1', 'p5']);
-  }
+  assert.equal(draft.deadlineMs, null);
+  assert.equal(draft.request, null);
+  assert.ok(draft.lockedCard);
+  assert.equal(draft.lockedCard.totalPoolYuan, 7);
+  assert.deepEqual(draft.lockedCard.payments.map(p => [p.payer.playerId, p.amountYuan, p.packetCount]),
+    [['p1', 2, 2], ['p5', 5, 2]]);
+  assert.doesNotMatch(draft.lockedCard.summary, /豁免|仲裁/);
+  assert.equal(resolveArbitration(draft, { kind: 'useDefault' }, { timedOut: true }), draft.lockedCard);
+  // @ts-expect-error A legacy client cannot change the fixed bill.
+  assert.equal(resolveArbitration(draft, { kind: 'exemptPlayer', playerId: 'p5' }), draft.lockedCard);
 
-  // MVP 豁免 p5(5元) → 奖池从 7 元缩为 2 元，p1 不补差价
-  const exempted = resolveArbitration(draft, { kind: 'exemptPlayer', playerId: 'p5' }, { nowMs: now + 10_000 });
-  assert.equal(exempted.exemptedPlayer?.playerId, 'p5');
-  assert.equal(exempted.totalPoolYuan, 2);
-  assert.equal(exempted.payments.length, 1);
-  assert.equal(exempted.payments[0]!.payer.playerId, 'p1');
-  assert.equal(exempted.payments[0]!.amountYuan, 2);
-  assert.equal(exempted.payments[0]!.packetCount, 2);
-
-  // 超时（>= 5 分钟）→ 按不豁免锁定，总额 7 元
-  const timedOut = resolveArbitration(
-    draft,
-    { kind: 'exemptPlayer', playerId: 'p5' },
-    { nowMs: now + ARBITRATION_TIMEOUT_MS },
-  );
-  assert.equal(timedOut.exemptedPlayer, null);
-  assert.equal(timedOut.totalPoolYuan, 7);
-
-  // 单付款人被豁免后奖池直接归 0
   const singlePayerDraft = evaluateMatch({
     matchId: 'm4',
     won: true,
@@ -114,14 +100,9 @@ test('铁律 1 & 3（固定两档 + MVP 豁免直接缩奖池不补差价 + 豁�
     consecutiveLossesBefore: 0,
     nowMs: now,
   });
-  const zeroPool = resolveArbitration(
-    singlePayerDraft,
-    { kind: 'exemptPlayer', playerId: 'p5' },
-    { nowMs: now + 1_000 },
-  );
-  assert.equal(zeroPool.exemptedPlayer?.playerId, 'p5');
-  assert.equal(zeroPool.totalPoolYuan, 0);
-  assert.deepEqual(zeroPool.payments, []);
+  assert.equal(singlePayerDraft.request, null);
+  assert.equal(singlePayerDraft.lockedCard?.totalPoolYuan, 2);
+  assert.equal(singlePayerDraft.lockedCard?.payments[0]?.payer.playerId, 'p5');
 });
 
 test('高光免死金牌保底安全区：胜局不付款、败局不当战犯', () => {
@@ -311,12 +292,12 @@ test('同分 MVP 与公审当事人按绝对表现、证据覆盖、稳定 ID �
   Object.assign(scored.scores[0]!, { absoluteScore: 68, evidenceCoverage: 1 });
   Object.assign(scored.scores[1]!, { absoluteScore: 76, evidenceCoverage: .87 });
   Object.assign(scored.scores[2]!, { absoluteScore: 76, evidenceCoverage: .95 });
-  const mvp = settle(true).request;
-  assert.equal(mvp?.kind === 'exemption' && mvp.mvp.playerId, 'p3');
+  assert.equal([...scored.scores].sort(compareMvp)[0]?.playerId, 'p3');
+  assert.equal(settle(true).request, null);
   scored.scores[1]!.evidenceCoverage = .95;
   scored.scores.reverse();
-  const same = settle(true).request;
-  assert.equal(same?.kind === 'exemption' && same.mvp.playerId, 'p2');
+  assert.equal([...scored.scores].sort(compareMvp)[0]?.playerId, 'p2');
+  assert.equal(settle(true).lockedCard?.totalPoolYuan, 7);
   const fourth = scored.scores.find((p) => p.playerId === 'p4')!;
   const fifth = scored.scores.find((p) => p.playerId === 'p5')!;
   Object.assign(fourth, { absoluteScore: 30, evidenceCoverage: .85 });

@@ -27,7 +27,10 @@ const CHAMPION_LABELS: Record<string, string> = {
   Briar: '贝蕾亚', Seraphine: '萨勒芬妮', Kennen: '凯南', 'Jarvan IV': '皇子',
   Yone: '永恩', Aphelios: '厄斐琉斯', 'Tahm Kench': '塔姆', Irelia: '刀妹',
   "Kha'Zix": '螳螂', Sivir: '轮子妈', Camille: '青钢影', Malphite: '石头人',
-  Sylas: '塞拉斯', Zeri: '泽丽', Lulu: '璐璐',
+  Sylas: '塞拉斯', Zeri: '泽丽', Lulu: '璐璐', Janna: '迦娜', Nami: '娜美', Soraka: '索拉卡',
+  Sona: '娑娜', Karma: '卡尔玛', Milio: '米利欧', Yuumi: '悠米', 'Renata Glasc': '烈娜塔',
+  Bard: '巴德', Ivern: '艾翁', Thresh: '锤石', Garen: '盖伦', Braum: '布隆', Viktor: '维克托',
+  Ezreal: '伊泽瑞尔', XinZhao: '赵信', 'Xin Zhao': '赵信', Alistar: '阿利斯塔',
 };
 
 export function championLabel(name: string): string {

@@ -143,7 +143,7 @@ export function NightSettings({ config, locked, players, openingReady, kook, tok
       <AmountEditor amounts={config.amounts} disabled={locked} showPresets onApply={(amounts) => onApply({ ...config, amounts })} />
     </section>
     <section className="card"><h2>玩法开关</h2>
-      {([['mvpExemption', 'MVP 豁免'], ['highlightImmunity', '高光免死'], ['losingStreakFuse', '3 连跪熔断']] as const)
+      {([['highlightImmunity', '高光免死'], ['losingStreakFuse', '3 连跪熔断']] as const)
         .map(([key, label]) => <Switch label={label} key={key} disabled={locked} checked={config.features[key]}
           onChange={(value) => onApply({ ...config, features: { ...config.features, [key]: value } })} />)}
       {review && <Switch label="赛后先复核，再结算（可选 AI 判分）" disabled={locked} checked={review.enabled} onChange={review.set} />}

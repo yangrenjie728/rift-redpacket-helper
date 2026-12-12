@@ -658,7 +658,10 @@ test('P0-1 同一完整胜负样本逐玩家擦去单个面板字段，放行时
   for (const complete of [winner, loser]) {
     const full = bill(complete);
     assert.equal(full.scored.billingEligibility?.eligible, true);
-    assert.ok(full.request);
+    if (complete === winner) {
+      assert.equal(full.request, null);
+      assert.equal(full.lockedCard?.kind, 'carry');
+    } else assert.equal(full.request?.kind, 'unanimousVote');
     for (const [i, player] of complete.players.entries()) for (const field of fields) {
       const erased = structuredClone(complete);
       const stats = erased.players[i]!.stats;

@@ -18,7 +18,6 @@ import {
   applyRoundSettings,
   asJsonReplay,
   canSupplementLiveMatch,
-  currentExemptionSelection,
   finalizeActiveRound,
   isRoundArbitrating,
   votingForGateway,
@@ -421,6 +420,7 @@ test('P0-9 设置页已打开时收到仲裁仍封锁提交和 App 应用回调'
     onApply: (nextConfig) => applyRoundSettings(round, nextConfig, (config) => { applied = AppConfigSchema.parse(config); }),
   }));
   assert.match(html, /仲裁进行中，配置已锁定/);
+  assert.doesNotMatch(html, /MVP|豁免/);
   assert.match(html, /<button[^>]*disabled=""[^>]*>保存金额<\/button>/);
   assert.equal(applyRoundSettings(round, next, (config) => apply(AppConfigSchema.parse(config))), false);
   assert.equal(applied.kook?.channelId, '12345');
@@ -441,26 +441,22 @@ function victoryDraft(matchId: string, payer: string) {
   return evaluateMatch({ matchId, won: true, scored, config, consecutiveLossesBefore: 0, nowMs: 1000 });
 }
 
-test('P0-10 两场无 KOOK 带飞局只接受本局候选，拒绝上一局选择且锁定文案与付款一致', () => {
-  const first = victoryDraft('first', 'TOP');
-  const second = victoryDraft('second', 'UTILITY');
-  const stale = { kind: 'exemptPlayer', playerId: 'TOP' } as const;
-  const selection = { matchId: 'first', playerId: 'TOP' };
-  assert.equal(currentExemptionSelection(first, selection), 'TOP');
-  assert.equal(currentExemptionSelection(second, selection), '');
-  assert.equal(currentExemptionSelection(second, { ...selection, matchId: 'second' }), '');
-  assert.equal(authorizeHostDecision(null, first, stale, 1100), true);
-  assert.equal(authorizeHostDecision(null, second, stale, 1100), false);
-  const unchanged = finalizeActiveRound(toActiveRound(second, 2), stale, false, 1100);
-  assert.equal(unchanged.card?.exemptedPlayer, null);
-  assert.equal(unchanged.card?.payments[0]?.payer.playerId, 'UTILITY');
-  assert.doesNotMatch(unchanged.note, /豁免牌已使用/);
-  const valid = { kind: 'exemptPlayer', playerId: 'UTILITY' } as const;
-  assert.equal(authorizeHostDecision(null, second, valid, 1100), true);
-  const waived = finalizeActiveRound(toActiveRound(second, 2), valid, false, 1100);
-  assert.equal(waived.card?.exemptedPlayer?.playerId, 'UTILITY');
-  assert.match(waived.note, /豁免牌已使用/);
-  assert.equal(waived.card?.totalPoolYuan, 0);
+test('带飞局直接锁单，两场付款人独立，不创建投票也不允许房主再修改', () => {
+  const config = AppConfigSchema.parse({ kook: { channelId: '12345', botToken: 'synthetic' } });
+  for (const [i, payer] of ['TOP', 'UTILITY'].entries()) {
+    const draft = victoryDraft('win-' + i, payer);
+    const round = toActiveRound(draft, i + 1);
+    assert.equal(isRoundArbitrating(round), false);
+    assert.equal(draft.deadlineMs, null);
+    assert.equal(createRuntimeVotingSession({ draft, config, players: draft.scored.scores, nowMs: 1001 }), null);
+    assert.equal(authorizeHostDecision(null, draft, { kind: 'unanimousApproval' }, 1100), false);
+    assert.equal(finalizeActiveRound(round, { kind: 'useDefault' }, true), round);
+    assert.equal(round.card?.payments[0]?.payer.playerId, payer);
+    assert.equal(round.card?.totalPoolYuan, 2);
+    assert.equal(renderToStaticMarkup(createElement(ArbitrationCard, {
+      round, vote: null, allowHost: true, onDecide() {},
+    })), '');
+  }
 });
 
 test('点开首局仍以首局快照导出，当前仲裁保留第 2 局的身份和时间', () => {
@@ -469,7 +465,12 @@ test('点开首局仍以首局快照导出，当前仲裁保留第 2 局的身�
   const older = victoryDraft(firstSnapshot.matchId, 'TOP');
   const first = finalizeActiveRound({ ...toActiveRound(older, 1), snapshot: firstSnapshot }, { kind: 'useDefault' }, false, 1100);
   const record: LockedRoundRecord = recordableRound(first)!;
-  const current = { ...toActiveRound(victoryDraft(secondSnapshot.matchId, 'UTILITY'), 2), snapshot: secondSnapshot };
+  const disputed = processMatchSnapshot({
+    snapshot: { ...liveArbitrationSnapshot(), matchId: secondSnapshot.matchId },
+    config: AppConfigSchema.parse({}), consecutiveLossesBefore: 0,
+  });
+  assert.ok(disputed.ok && disputed.draft.request);
+  const current = { ...toActiveRound(disputed.draft, 2), snapshot: secondSnapshot };
   const desk = renderToStaticMarkup(createElement(ScoreBoard, { scored: record.scored, snapshot: record.snapshot }));
   assert.match(desk, /older-TOP/);
   assert.doesNotMatch(desk, /current-TOP/);

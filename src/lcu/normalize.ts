@@ -151,19 +151,49 @@ export interface RawEogBlock {
   teams?: { teamId?: number; players?: RawLcuParticipant[] }[];
 }
 
+// 只认明确对队友生效的数值。总治疗、治疗单位数、自我减伤都不能替代。
+// undefined 表示未提供，null 表示同一来源的多个别名相互矛盾。
+function readProtection(row: RawLcuParticipant) {
+  const values: Partial<Record<'healing' | 'shielding' | 'combined', number | null>> = {};
+  for (const fields of [row, row.stats, row.challenges, row.stats?.challenges]) {
+    if (!fields || typeof fields !== 'object') continue;
+    for (const [key, raw] of Object.entries(fields)) {
+      const name = key.replaceAll('_', '').toLowerCase();
+      const field = /^(?:total)?heal(?:s|ing)?(?:on|to)(?:teammates|allies)$/.test(name) ? 'healing'
+        : /^(?:total)?damageshielded(?:on|for)(?:teammates|allies)$/.test(name) ? 'shielding'
+        : name === 'effectivehealandshielding' ? 'combined' : undefined;
+      if (!field) continue;
+      const value = typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) : numOrNull(raw);
+      if (value === null || value < 0 || value > Number.MAX_SAFE_INTEGER) continue;
+      values[field] = values[field] === undefined || values[field] === value ? value : null;
+    }
+  }
+  return values;
+}
+
 export function enrichFromEndOfGame(raw: RawLcuMatch, eog: RawEogBlock, gameId: string): RawLcuMatch {
   const source = raw.info ?? raw;
   if (String(eog.gameId) !== gameId || String(source.gameId ?? source.matchId) !== gameId) return raw;
-  const participants = (source.participants ?? []).map((p) => {
-    const identities = source.participantIdentities?.filter((row) => row.participantId === p.participantId) ?? [];
-    const identity = identities.length === 1 ? identities[0]?.player?.puuid : undefined;
-    if (p.puuid && identity && p.puuid !== identity) return p;
-    const puuid = p.puuid ?? identity;
-    if (!puuid) return p;
+  const rows = source.participants ?? [];
+  const ids = rows.map((p) => {
+    const identities = p.participantId == null ? [] :
+      source.participantIdentities?.filter((row) => row.participantId === p.participantId) ?? [];
+    const identity = identities[0]?.player?.puuid;
+    if (identities.length > 1 || (p.puuid && identity && p.puuid !== identity)) return undefined;
+    return p.puuid || identity;
+  });
+  const participants = rows.map((p, index) => {
+    const puuid = ids[index];
+    if (!puuid || ids.indexOf(puuid) !== ids.lastIndexOf(puuid) || (p.teamId !== 100 && p.teamId !== 200)) return p;
+    if (p.participantId != null && source.participantIdentities?.some((item) =>
+      item.player?.puuid === puuid && item.participantId !== p.participantId)) return p;
     const matches = (eog.teams ?? []).flatMap((team) => (team.players ?? []).filter((row) => row.puuid === puuid)
-      .map((row) => ({ row, teamId: row.teamId ?? team.teamId })));
+      .map((row) => ({ row, teamId: team.teamId ?? row.teamId })));
     const extra = matches[0]?.row;
-    if (matches.length !== 1 || matches[0]?.teamId !== p.teamId || !extra) return p;
+    if (matches.length !== 1 || matches[0]?.teamId !== p.teamId || !extra ||
+        (extra.teamId != null && extra.teamId !== p.teamId)) return p;
+    const original = readProtection(p);
+    const panel = readProtection(extra);
     const originalRole = normalizeRole(p);
     const selectedPosition = extra.selectedPosition ?? extra.stats?.selectedPosition;
     const eogRole = typeof selectedPosition === 'string' ? normalizeRole({ selectedPosition }).role : null;
@@ -171,6 +201,11 @@ export function enrichFromEndOfGame(raw: RawLcuMatch, eog: RawEogBlock, gameId: 
     const leaver = extra.leaver ?? extra.stats?.leaver;
     return {
       ...p,
+      ...(original.healing === undefined && panel.healing != null && { totalHealsOnTeammates: panel.healing }),
+      ...(original.shielding === undefined && panel.shielding != null && { totalDamageShieldedOnTeammates: panel.shielding }),
+      ...(original.combined === undefined && panel.combined != null && {
+        challenges: { ...p.challenges, effectiveHealAndShielding: panel.combined },
+      }),
       selectedPosition: p.selectedPosition ?? (eogRole && (!originalRole.role || originalRole.role === eogRole)
         ? selectedPosition as string : undefined),
       pentakills: p.pentakills ?? p.pentaKills ?? (p.stats?.pentakills == null && p.stats?.pentaKills == null ? pentakills ?? undefined : undefined),
@@ -598,8 +633,10 @@ export function normalizeMatchSnapshot(params: {
     const kills = stat('kills') ?? 0;
     const deaths = stat('deaths') ?? 0;
     const assists = stat('assists') ?? 0;
+    const protection = readProtection(p);
     const challenges = normalizeChallenges({
       ...normalizeChallenges(stats.challenges), ...normalizeChallenges(p.challenges),
+      effectiveHealAndShielding: protection.combined,
     });
     const epicValues = Object.entries(EPIC_CHALLENGES)
       .flatMap(([key, weight]) => typeof challenges?.[key] === 'number'
@@ -633,8 +670,8 @@ export function normalizeMatchSnapshot(params: {
         goldEarned: stat('goldEarned'),
         visionScore: stat('visionScore'),
         crowdControlSeconds: stat('timeCCingOthers'),
-        allyHealing: stat('totalHealsOnTeammates'),
-        allyShielding: stat('totalDamageShieldedOnTeammates'),
+        allyHealing: protection.healing ?? null,
+        allyShielding: protection.shielding ?? null,
         damageSelfMitigated: stat('damageSelfMitigated'),
         damageDealtToObjectives: stat('damageDealtToObjectives'),
         wardsPlaced: stat('wardsPlaced'),

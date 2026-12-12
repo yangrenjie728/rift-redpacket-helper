@@ -5,6 +5,7 @@ mod export;
 mod judge;
 mod kook;
 mod lcu;
+mod protection;
 
 fn main() {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -16,6 +17,7 @@ fn main() {
             clipboard::clipboard_write_text,
             export::save_anonymized_json,
             judge::judge_play,
+            protection::read_protection_image,
             kook::kook_post_json,
             kook::kook_ws_start,
             kook::kook_ws_stop,

@@ -17,6 +17,10 @@ export function scoringExample(): MatchSnapshot {
   const kills = [3, 3, 9, 8, 2], deaths = [5, 5, 1, 3, 1], assists = [6, 8, 12, 8, 22];
   snapshot.players.forEach((player, i) => {
     const s = player.stats;
+    // Simulate a server that omitted both protection columns.
+    if (i === 4) player.champion = 'Lulu';
+    s.allyHealing = null;
+    s.allyShielding = null;
     if (i < 5) {
       player.displayName = names[i]!;
       s.kills = kills[i]!;
