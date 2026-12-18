@@ -67,6 +67,7 @@ export interface MatchHighlight {
 }
 
 export interface ScoredMatch {
+  roleNotice?: string;
   protectionNotice?: string;
   algorithmVersion?: ScoringVersion;
   resultKnown?: boolean;
@@ -93,6 +94,7 @@ export interface RedPacketInstruction {
 }
 
 export interface VerdictCard {
+  roleConflict?: boolean;
   algorithmVersion?: ScoringVersion;
   resultKnown?: boolean;
   scoreBoard?: PlayerScore[];

@@ -161,7 +161,7 @@ export function buildVerdictCardMessage(
     content: `证据不足 · ${truncate(card.evidenceNotice, 480)}`, optional: false,
   });
   if (card.panelNote) fixed.push({ kind: 'section', textType: 'plain-text', content: card.panelNote, optional: false });
-  if (card.scoreBoard?.length) fixed.push({
+  if (!card.roleConflict && card.scoreBoard?.length) fixed.push({
     kind: 'section', textType: 'plain-text',
     content: ['五人评分与依据', ...scoreBoardLines(card.scoreBoard)].join('\n'), optional: false,
   });

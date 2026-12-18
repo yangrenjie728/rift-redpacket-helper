@@ -6,7 +6,7 @@ import {
 import { ARCHETYPE_LABELS, championName, findArchetype } from './archetypes';
 import { scoreMatchV1 } from './engine-v1';
 import { buildMetrics, clamp, teamContext, type Bounds, type Metric } from './metrics';
-import { resolveTeamRoles } from './roles';
+import { resolveMatchRoles, type RoleAssignments } from './roles';
 import { prepareProtection, protectionTotal, withProtection, type ProtectionEdits } from './protection';
 import { analyzeTimeline, formatMatchClock, type TimelineAnalysisOptions } from './timeline';
 import { CORE_WEIGHTS, SPECIALTY_WEIGHT, SPECIALTY_WEIGHTS, type V2Weights } from './weights';
@@ -331,11 +331,10 @@ function sortEvents(a: TimelineEvent, b: TimelineEvent): number {
   return a.timestampMs - b.timestampMs || compareId(a.type, b.type) || id(a) - id(b);
 }
 
-function assessTeam(match: MatchSnapshot, players: MatchPlayer[], overrides?: ScoringOptions['roleOverrides']): Assessment[] {
-  const roles = resolveTeamRoles(players, overrides);
+function assessTeam(match: MatchSnapshot, players: MatchPlayer[], roles: RoleAssignments): Assessment[] {
   const context = teamContext(match, players);
   return players.map((player) => {
-    const role = roles.get(player);
+    const role = roles[player.playerId];
     const archetype = role && findArchetype(role, player.champion);
     return { player, role, archetype, metrics: buildMetrics(match, player, role ?? 'MIDDLE', archetype, context) };
   }).sort((a, b) => (a.role ? ROLES.indexOf(a.role) : ROLES.length) -
@@ -387,6 +386,7 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
   }
 
   // Imported snapshots may arrive in a different order than provider-normalized snapshots.
+  const { roles, notice: roleNotice } = resolveMatchRoles(match, options.roleOverrides);
   const protection = prepareProtection(match, options.protection, options.roleOverrides);
   match = {
     ...match,
@@ -396,8 +396,8 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
       events: [...match.timeline.events].sort(sortEvents),
     } : null,
   };
-  const ours = assessTeam(match, match.players.filter((p) => p.teamId === match.ourTeamId), options.roleOverrides);
-  const theirs = assessTeam(match, match.players.filter((p) => p.teamId !== match.ourTeamId), options.roleOverrides);
+  const ours = assessTeam(match, match.players.filter((p) => p.teamId === match.ourTeamId), roles);
+  const theirs = assessTeam(match, match.players.filter((p) => p.teamId !== match.ourTeamId), roles);
   const omissions = new Set<CalibrationMetric>();
   const structuralOmissions: string[] = [];
   if (options.allowStructuralPanelFallback && ours.length === 5 && theirs.length === 5) {
@@ -494,6 +494,7 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
 
   return {
     scores, highlights: timeline.highlights, algorithmVersion: 'v2',
+    ...(roleNotice && { roleNotice }),
     ...(structuralOmissions.length ? { structuralOmissions } : {}),
     ...(protection.notice && { protectionNotice: protection.notice }),
     ...(knownTeams ? {} : { resultKnown: false }),

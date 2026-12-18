@@ -227,12 +227,23 @@ textarea { display: block; resize: vertical; }
 .score-detail { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--dur-base) var(--ease-spring), opacity var(--dur-fast) var(--ease-spring); }
 .score-detail.expanded { grid-template-rows: 1fr; opacity: 1; }
 .score-detail > div { min-height: 0; overflow: hidden; }
-.role-editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.role-editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
 fieldset { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
 legend { padding-inline: 4px; font-weight: 650; }
 .role-editor fieldset label, .bindings label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(76px, auto); align-items: center; gap: 6px; margin: 4px 0; font-size: 13px; }
-.role-editor select { padding: 4px; min-height: 31px; }
-.role-editor > button { justify-self: start; }
+.role-picker > .spread, .review-status > .spread { flex-wrap: wrap; }
+.role-editor fieldset { padding: 4px 12px 8px; }
+.role-editor legend { font-size: 14px; }
+.role-editor legend small { margin-left: 3px; color: var(--muted); font-weight: 500; }
+.role-editor fieldset label { grid-template-columns: minmax(0, 1fr) 82px; min-height: 49px; margin: 0; }
+.role-editor label + label { border-top: 1px solid var(--line); }
+.role-player { display: grid; min-width: 0; gap: 1px; }
+.role-player > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.role-player small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.role-editor select { padding: 4px 6px; min-height: 34px; cursor: pointer; }
+.role-editor .role-empty { color: var(--gold-ink); border-color: var(--gold); }
+.role-missing { font-size: 12px; color: var(--gold-ink); margin-top: 6px; }
+.role-picker .actions, .review-status > button { margin-top: 14px; }
 .quick-switch { display: flex; gap: 7px; overflow-x: auto; padding: 4px; scrollbar-width: thin; }
 .quick-switch .btn { flex: none; white-space: nowrap; }
 .quick-switch .btn[aria-pressed="true"] { background: var(--blue-soft); color: var(--blue); border-color: var(--blue); }
@@ -377,6 +388,11 @@ legend { padding-inline: 4px; font-weight: 650; }
 }
 .round-verdict { display: grid; gap: 14px; min-width: 0; align-content: start; }
 .round-stack { align-items: start; grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1029px) {
+  .live-review .round-verdict { display: contents; }
+  .live-review .review-status { order: -2; }
+  .live-review :is(.scores, .role-picker) { order: -1; }
+}
 .preview-banner { grid-column: 1 / -1; flex-wrap: wrap; gap: 4px 8px; padding-block: 6px; }
 .preview-banner .btn { color: var(--blue); }
 .metric-line .mobile-evidence { display: none; }

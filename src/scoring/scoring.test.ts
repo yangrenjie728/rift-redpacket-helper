@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import sample from '../shared/mock-match.json';
 import { AppConfigSchema, ROLES, type MatchSnapshot, type PlayerStats, type TeamId, type TimelineFrame } from '../shared';
 import { evaluateMatch, resolveArbitration } from '../billing';
+import { resolveMatchRoles } from './roles';
+import { protectionRoles } from './protection';
 import {
   interpolateParticipantPosition,
   normalizeTeamScores,
@@ -779,6 +781,101 @@ test('三个旧打野标签时保留两个单人路，权威标签和仅两个�
   solo.role = 'MIDDLE';
   match.players[4]!.role = 'UTILITY';
   assert.equal(scoreMatch(match).billingEligibility?.roleConflict, false);
+  assert.match(scoreMatch(match).roleNotice!, /推断结果/);
+});
+
+function laneSample() {
+  const match = completeMatch(false);
+  const points = [[2100, 12400], [8900, 4200], [7700, 7400], [12600, 2200], [12300, 1900]];
+  for (const p of match.players) {
+    p.roleSource = 'legacyLane';
+    if (p.role === 'TOP') { p.champion = 'Renekton'; p.stats.turretDamage = 9600; }
+    if (p.role === 'MIDDLE') p.champion = 'Sylas';
+  }
+  for (let minute = 2; minute <= 10; minute++) {
+    match.timeline!.frames.push({ timestampMs: minute * 60_000,
+      participants: match.players.map((p, i) => {
+        const [x, y] = points[i % 5]!;
+        return { participantId: p.participantId, position: { x: x! + minute, y: y! },
+          totalGold: null, experience: null, alive: null };
+      }),
+    });
+  }
+  return match;
+}
+
+test('前期走位纠正双打野标签造成的上中颠倒，分推专长、对位和五人分数与人工核对一致', () => {
+  const match = laneSample();
+  const expected = scoreMatch(match);
+  match.players[0]!.role = 'JUNGLE';
+  match.players[2]!.role = 'TOP';
+  match.players[5]!.role = 'JUNGLE';
+  const original = structuredClone(match);
+  const scored = scoreMatch(match);
+  assert.equal(scored.scores[0]!.champion, 'Renekton');
+  assert.equal(scored.scores[0]!.archetype, '分推战士');
+  assert.ok(scored.scores[0]!.dimensions?.some(d => d.key === 'tower-specialty' && d.contribution > 0));
+  assert.deepEqual(scored.scores, expected.scores);
+  assert.equal(scored.billingEligibility?.roleConflict, false);
+  assert.match(scored.roleNotice!, /前期走位/);
+  assert.deepEqual(match, original);
+  const manual = scoreMatch(match, { roleOverrides: { [match.players[0]!.playerId]: 'MIDDLE',
+    [match.players[2]!.playerId]: 'TOP' } });
+  assert.equal(manual.scores[0]!.champion, 'Sylas');
+  assert.equal(manual.scores[2]!.champion, 'Renekton');
+});
+
+test('双方分路全空时按走位、野怪数与下路补刀分工，保护复核与评分使用同一套位置', () => {
+  const match = laneSample();
+  match.players[9]!.champion = 'Lulu';
+  const expected = scoreMatch(match);
+  for (const p of match.players) {
+    p.role = null;
+    p.roleSource = 'unknown';
+    p.stats.visionScore = 10;
+  }
+  // One roam and an intervening death cannot turn both solo lanes into mid.
+  match.timeline!.frames[2]!.participants[0]!.position = { x: 7500, y: 7200 };
+  match.timeline!.frames[3]!.participants[0]!.alive = false;
+  const roles = resolveMatchRoles(match);
+  assert.deepEqual(match.players.map(p => roles.roles[p.playerId]), [...ROLES, ...ROLES]);
+  assert.equal(roles.usedPositions, true);
+  assert.deepEqual(protectionRoles(match), new Set([match.players[9]!.playerId]));
+  const scored = scoreMatch(match);
+  assert.equal(scored.billingEligibility?.roleConflict, false);
+  assert.deepEqual(scored.scores.map(p => p.role), expected.scores.map(p => p.role));
+  match.players.reverse();
+  match.timeline!.frames.reverse();
+  assert.deepEqual(scoreMatch(match), scored);
+});
+
+test('重复分钟、阵亡位置、无效身份或一波集结均不能解除分路冲突', () => {
+  for (const mode of ['duplicate', 'partial', 'dead', 'unknown', 'teamfight', 'late']) {
+    const match = laneSample();
+    for (const p of match.players) { p.role = null; p.roleSource = 'unknown'; }
+    for (const [i, frame] of match.timeline!.frames.entries()) {
+      if (mode === 'duplicate') frame.timestampMs = 120_000 + i;
+      if (mode === 'partial' && i >= 5) frame.participants = [];
+      if (mode === 'late') frame.timestampMs += 900_000;
+      if (mode === 'dead') frame.participants.forEach(p => { p.alive = false; });
+      if (mode === 'teamfight') frame.participants.forEach(p => { p.position = { x: 7600, y: 7700 }; });
+    }
+    if (mode === 'unknown') match.players[0]!.participantIdKnown = false;
+    assert.equal(resolveMatchRoles(match).usedPositions, false, mode);
+    assert.equal(scoreMatch(match).billingEligibility?.roleConflict, true, mode);
+    assert.equal(bill(match).request, null);
+  }
+});
+
+test('客户端明确标注的位置优先于走位，人工确认仍可换路', () => {
+  const match = laneSample();
+  const [a, , b] = match.players;
+  a!.role = 'MIDDLE'; a!.roleSource = 'teamPosition';
+  b!.role = 'TOP'; b!.roleSource = 'individualPosition';
+  assert.equal(scoreMatch(match).scores[0]!.champion, 'Sylas');
+  assert.match(scoreMatch(match).roleNotice!, /走位不一致/);
+  assert.equal(scoreMatch(match, { roleOverrides: { [a!.playerId]: 'TOP', [b!.playerId]: 'MIDDLE' } })
+    .scores[0]!.champion, 'Renekton');
 });
 
 test('完整面板的结构性缺项保持点分，半时间轴、单边缺项和部分治疗继续保留敏感性', () => {

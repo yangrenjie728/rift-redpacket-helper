@@ -8,6 +8,9 @@ import type { OpeningClaimSession, VotingSession, VotingState } from '../notifie
 import type { AppConfig, MatchPlayerRef, MatchSnapshot, NightAmounts, Role, ArbitrationDecision, PlayAdjustment } from '../shared';
 import { PlayReview } from './components/PlayReview';
 import { ProtectionReview } from './components/ProtectionReview';
+import { RolePicker } from './components/RolePicker';
+import { resolveMatchRoles, type RoleAssignments } from '../scoring/roles';
+import { completeLineup, rolesChanged, type RoleConfirmation } from './runtime/role-review';
 import type { ProtectionEdits } from '../scoring/protection';
 import { AmountBar, NightSettings, loadPreferences, savePreferences, type KookPreferences } from './components/NightSettings';
 import { NightBill } from './components/NightBill';
@@ -39,6 +42,8 @@ interface LiveReview {
   label: string;
   consecutiveLossesBefore: number;
   reviews: Reviews;
+  roleDraft?: RoleAssignments;
+  confirmedRoles?: RoleConfirmation;
   protection?: ProtectionEdits;
 }
 function updateReviews(previous: Reviews | undefined, playerId: string, value: PlayAdjustment | null): Reviews {
@@ -433,6 +438,8 @@ export function App() {
     const current = currentRoundRef.current;
     if (!sessionStartedAt.current || isRoundArbitrating(current)) return;
     if (launchedIds.current.has(snapshot.matchId)) return;
+    if (confirmed && (confirmed.roleDraft || confirmed.snapshot !== snapshot ||
+        IN_GAME.includes(phaseRef.current ?? '') || waitingForReview || editingProtection)) return;
     if (reviewingId.current !== (confirmed?.snapshot.matchId ?? null)) {
       if (reviewingId.current !== snapshot.matchId) setIntakeError('请先确认上一局评分，再从最近战绩核对本局。');
       return;
@@ -450,9 +457,10 @@ export function App() {
       return;
     }
     setIntakeError('');
-    if (!confirmed && nativeMode && reviewFirst) {
+    const checkRoles = result.scored.billingEligibility?.roleConflict || result.scored.roleNotice;
+    if (!confirmed && nativeMode && (reviewFirst || checkRoles)) {
       reviewingId.current = snapshot.matchId;
-      setReview(session);
+      setReview(checkRoles ? { ...session, roleDraft: resolveMatchRoles(snapshot).roles } : session);
       selectRound(CURRENT);
       return;
     }
@@ -723,7 +731,7 @@ export function App() {
   }), [activeReview]);
   const selectedRecord = selection.kind === 'locked' ? rounds.find((r) => r.index === selection.index) : undefined;
   const replay = selection.kind === 'replay' ? replays.find((entry) => entry.snapshot.matchId === selection.id) : undefined;
-  const roleOverrides = replay ? overrides[replay.snapshot.matchId] : undefined;
+  const roleOverrides = replay ? overrides[replay.snapshot.matchId] : activeReview?.confirmedRoles?.roles;
   const hasOverrides = replay && modifiedReplays.current.has(replay.snapshot.matchId);
   const previews = useMemo(() => replays.map((entry) => ({
     ...entry, result: processMatchSnapshot({
@@ -788,6 +796,21 @@ export function App() {
     sessionId, players: officialPlayers, rounds, receiptsFenByPlayerId: receipts, userIdsByPlayerId: kookPrefs.bindings,
   });
   const inGame = clientPhase !== null && IN_GAME.includes(clientPhase);
+  const roleConflict = scored?.billingEligibility?.roleConflict;
+  function editRoles(roleDraft?: RoleAssignments) {
+    if (!activeReview || IN_GAME.includes(phaseRef.current ?? '') || waitingForReview) return;
+    setReview(previous => previous === activeReview ? { ...previous, roleDraft } : previous);
+  }
+  function applyRoles() {
+    if (!activeReview?.roleDraft || IN_GAME.includes(phaseRef.current ?? '') || waitingForReview) return;
+    const { snapshot, roleDraft, confirmedRoles } = activeReview;
+    if (!completeLineup(snapshot, roleDraft)) return;
+    const changed = rolesChanged(snapshot, confirmedRoles, roleDraft);
+    setReview(previous => previous === activeReview ? {
+      ...previous, confirmedRoles: { snapshot, roles: roleDraft }, roleDraft: undefined,
+      reviews: changed ? new Map() : previous.reviews,
+    } : previous);
+  }
   const lobbyState = inGame ? '对局进行中，结束后自动算分'
     : phaseIsPreMatch(clientPhase ?? '') ? lobbyPlayers.length === 5 ? '已连接大厅 · 检测到 5 人，打完自动出结果'
       : '已看到 ' + lobbyPlayers.length + '/5 人，等待队友进房'
@@ -884,7 +907,7 @@ export function App() {
         </DropArea> : <>
           {!currentPending && <AmountBar amounts={config.amounts} editing={editAmounts && !pending} disabled={pending}
             onToggle={() => setEditAmounts(!editAmounts)} onApply={applyAmounts} />}
-          <div className="round-stack" key={viewedId}>
+          <div className={'round-stack' + (activeReview ? ' live-review' : '')} key={viewedId}>
             {previewMode && <div className="banner blue spread preview-banner">
               <span>{previewMode === 'scenario' ? '示例局' : '离线试算'} · 不计入今晚账单，不用发包</span>
               <button className="btn quiet small" onClick={() => selectRound(CURRENT)}>返回当前对局</button>
@@ -898,26 +921,36 @@ export function App() {
               }}>补录计入今晚</button>}
             </div>}
             <div className="round-verdict">
-            {activeReview && <section className="card">
+            {activeReview && <section className="card review-status">
               <h2>第 {roundNumber} 局 · 赛后复核</h2>
-              <p>本局还未记账。确认评分后才会开始仲裁或锁单。请在下一局开始前确认。</p>
-              {scored?.billingEligibility?.eligible === false &&
+              <p>本局尚未记账。请在下一局开始前确认评分，之后才会仲裁或锁单。</p>
+              {inGame && <p className="banner amber">正在对局，结束后可继续复核。</p>}
+              {activeReview.roleDraft ? <p className="banner blue" role="status">
+                请先核对双方位置。确认分路只会重新算分，之后仍可补录或请 AI 判分。
+              </p> : roleConflict ? <p className="banner amber" role="status">
+                分路还没确认，无法结算评分。请点「确认分路」补齐双方位置。
+              </p> : scored?.roleNotice && <p className="banner blue" role="status">{scored.roleNotice}</p>}
+              {!activeReview.roleDraft && !roleConflict && scored?.billingEligibility?.eligible === false &&
                 <p className="banner amber">按当前证据将免单 · {scored.billingEligibility.reasons.join('、')}</p>}
               {waitingForReview && <p className="fine-print">请先在下方处理 AI 建议，再确认评分。</p>}
               {editingProtection && <p className="fine-print">请先确认补录或关闭保护数据面板。</p>}
-              <button className="btn primary" disabled={!reviewResult?.ok || inGame || waitingForReview || editingProtection}
+              <button className="btn primary" disabled={!reviewResult?.ok || inGame || !!activeReview.roleDraft || waitingForReview || editingProtection}
                 onClick={() => acceptLive(activeReview.snapshot, activeReview.label, activeReview)}>
-                {activeReview.reviews.size || protection?.size ? '确认评分，进入结算' : '按自动分结算'}</button>
+                {activeReview.roleDraft ? '等待确认分路' : roleConflict ? '分路无法核实，按 0 元免单'
+                  : activeReview.confirmedRoles || activeReview.reviews.size || protection?.size ? '确认评分，进入结算' : '按自动分结算'}</button>
               {reviewResult && !reviewResult.ok && <p role="alert">{reviewResult.eligibility.message}</p>}
             </section>}
             {snapshot && scored && (activeReview || replay || isExample) &&
               <ProtectionReview key={JSON.stringify(['protection', snapshot.origin, snapshot.matchId, inGame])}
                 snapshot={snapshot} desktop={nativeMode} disabled={inGame} overrides={roleOverrides}
+                rolesPending={!!activeReview?.roleDraft || roleConflict}
                 value={protection} onChange={changeProtection} onHold={activeReview ? setEditingProtection : undefined} />}
-            {nativeMode && snapshot && scored && (activeReview || replay || isExample) &&
+            {nativeMode && snapshot && scored && !roleConflict && (activeReview || replay || isExample) &&
+              <div hidden={!!activeReview?.roleDraft}>
               <PlayReview snapshot={snapshot} scored={scored} onChange={changeReview} disabled={inGame}
                 onHold={activeReview ? setWaitingForReview : undefined}
-                key={JSON.stringify([snapshot.origin, snapshot.matchId, roleOverrides, [...(protection ?? [])]])} />}
+                key={JSON.stringify([snapshot.origin, snapshot.matchId, roleOverrides, [...(protection ?? [])]])} />
+              </div>}
             {currentPending && round && <ArbitrationCard round={round} vote={votingState} allowHost={hostCanDecide(votingSessionRef.current)} onDecide={decide} />}
             {card && <>
               <VerdictSummary card={card} preview={Boolean(previewMode)}>
@@ -929,7 +962,14 @@ export function App() {
               {selection.kind === 'current' && round && deliveryNotes[round.index] && <p className="fine-print delivery">{deliveryNotes[round.index]}</p>}
             </>}
             </div>
-            {scored && <ScoreBoard preview={Boolean(previewMode)} scored={scored} snapshot={snapshot} overrides={roleOverrides} card={card ?? undefined}
+            {activeReview?.roleDraft ? <RolePicker snapshot={activeReview.snapshot} roles={activeReview.roleDraft}
+              disabled={inGame || waitingForReview} notice={activeReview.confirmedRoles ? undefined : scored?.roleNotice}
+              clearReviews={activeReview.reviews.size > 0 && rolesChanged(activeReview.snapshot, activeReview.confirmedRoles, activeReview.roleDraft)}
+              onChange={editRoles} onApply={applyRoles}
+              onCancel={activeReview.confirmedRoles || roleConflict || !scored?.roleNotice ? () => editRoles() : undefined} />
+              : scored && <ScoreBoard preview={Boolean(previewMode)} scored={scored} snapshot={snapshot} overrides={roleOverrides} card={card ?? undefined}
+              rolesDisabled={inGame || waitingForReview}
+              onEditRoles={activeReview ? () => editRoles(activeReview.confirmedRoles?.roles ?? resolveMatchRoles(activeReview.snapshot).roles) : undefined}
               context={(previewMode ? '模拟复盘 · 不发包' : '第' + roundNumber + '局' + (currentPending || activeReview ? ' · 待定' : '')) +
                 (scored.billingEligibility?.eligible === false ? ' · 仅供参考' : '')}
               previousScores={oldPreview?.ok ? oldPreview.scored.scores : undefined}

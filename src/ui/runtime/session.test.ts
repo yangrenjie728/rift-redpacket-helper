@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { NightSettings, DEFAULT_KOOK } from '../components/NightSettings';
 import { ArbitrationCard, formatArbitrationClock, ScoreBoard, VerdictSummary } from '../components/RoundView';
 import { RoundActions } from '../components/MatchControls';
+import { RolePicker } from '../components/RolePicker';
+import { chooseRole, completeLineup, rolesChanged } from './role-review';
 import { NightBill, parseReceiptDraft, receiptDraftState } from '../components/NightBill';
 import { createSyntheticPanelSnapshot } from '../../../fixtures/panel-only-sample';
 import { createMatchExport, mergeReplayFiles, parseReplayFile, readReplayFiles } from './match-files';
@@ -35,7 +37,93 @@ import {
   processMatchSnapshot,
 } from './session';
 import { evaluateMatch, resolveArbitration, type BillingDraft } from '../../billing';
-import type { FetchLike } from '../../notifier';
+import { buildVerdictCardMessage, verdictToPlainText, type FetchLike } from '../../notifier';
+
+function roleFixture() {
+  const snapshot: MatchSnapshot = createSyntheticPanelSnapshot();
+  const roles = Object.fromEntries(snapshot.players.map((p, i) => [p.playerId, ROLES[i % 5]!]));
+  const params = { snapshot, config: AppConfigSchema.parse({}), consecutiveLossesBefore: 0, nowMs: 0 };
+  return { snapshot, roles, params };
+}
+
+test('正式复核只在同队互换，未分配选手接手位置后仍需补齐双方，恢复原位不重置调整', () => {
+  const { snapshot, roles } = roleFixture();
+  const [top, , mid, , , enemy] = snapshot.players;
+  const swap = chooseRole(snapshot, roles, top!, 'MIDDLE');
+  assert.equal(swap[top!.playerId], 'MIDDLE');
+  assert.equal(swap[mid!.playerId], 'TOP');
+  assert.equal(swap[enemy!.playerId], 'TOP');
+  assert.equal(roles[top!.playerId], 'TOP');
+  assert.ok(completeLineup(snapshot, swap));
+  assert.ok(rolesChanged(snapshot, undefined, swap));
+  assert.equal(rolesChanged(snapshot, { snapshot, roles: swap }, swap), false);
+  assert.equal(rolesChanged(snapshot, undefined, chooseRole(snapshot, swap, mid!, 'MIDDLE')), false);
+  const partial = chooseRole(snapshot, chooseRole(snapshot, roles, top!), top!, 'MIDDLE');
+  assert.equal(partial[mid!.playerId], undefined);
+  assert.equal(completeLineup(snapshot, partial), false);
+  const render = (values: typeof partial) => renderToStaticMarkup(createElement(RolePicker, {
+    snapshot, roles: values, clearReviews: false, onChange() {}, onApply() {}, onCancel() {},
+  }));
+  assert.equal(render(partial).match(/<select /g)?.length, 10);
+  assert.match(render(partial), /还缺上单/);
+  assert.match(render(partial), /disabled="">确认分路并重算/);
+  assert.doesNotMatch(render(swap), /disabled="">确认分路并重算/);
+  enemy!.participantId = top!.participantId;
+  assert.equal(completeLineup(snapshot, swap), false);
+});
+
+test('双方任一队位置未齐时隐藏所有估分，房主确认后用同一局十人实际对位重算', () => {
+  const { snapshot, roles, params } = roleFixture();
+  const expected = processMatchSnapshot(params);
+  assert.ok(expected.ok);
+  for (const p of snapshot.players.filter(p => p.teamId !== snapshot.ourTeamId)) {
+    p.role = null;
+    p.roleSource = 'unknown';
+  }
+  const before = structuredClone(snapshot);
+  const pending = processMatchSnapshot(params);
+  assert.ok(pending.ok);
+  const card = pending.draft.lockedCard!;
+  assert.equal(card.roleConflict, true);
+  assert.equal(card.totalPoolYuan, 0);
+  const board = renderToStaticMarkup(createElement(ScoreBoard, { snapshot, scored: pending.scored, onEditRoles() {} }));
+  assert.match(board, />确认分路</);
+  assert.equal(board.match(/<b>—<\/b>/g)?.length, 5);
+  for (const report of [board, wechatReport(card), verdictToPlainText(card), JSON.stringify(buildVerdictCardMessage(card))]) {
+    for (const p of pending.scored.scores) assert.ok(!report.includes(p.normalizedScore.toFixed(1)));
+    assert.doesNotMatch(report, /五人评分与依据|五人评分 · 只列主要加扣项/);
+  }
+  const fixed = processMatchSnapshot({ ...params, confirmedRoles: { snapshot, roles } });
+  assert.ok(fixed.ok);
+  assert.equal(fixed.scored.billingEligibility?.roleConflict, false);
+  assert.deepEqual(fixed.scored.scores, expected.scored.scores);
+  assert.equal(fixed.draft.lockedCard?.totalPoolYuan, 4);
+  assert.match(fixed.draft.lockedCard?.panelNote ?? '', /已确认双方分路/);
+  assert.deepEqual(snapshot, before);
+  const props = { snapshot, scored: fixed.scored, card: fixed.draft.lockedCard! };
+  assert.doesNotMatch(renderToStaticMarkup(createElement(ScoreBoard, props)), /调整分路|校正分路试算/);
+  assert.match(renderToStaticMarkup(createElement(ScoreBoard, { ...props, onEditRoles() {} })), /调整分路/);
+});
+
+test('正式分路确认只绑定当前核实过的五排快照，拒绝跨局、重复、导入和试算覆盖', () => {
+  const { snapshot, roles, params } = roleFixture();
+  const top = snapshot.players[0]!.playerId;
+  const confirmedRoles = { snapshot, roles };
+  assert.equal(processMatchSnapshot({ ...params, roleOverrides: roles }).ok, false);
+  assert.equal(processMatchSnapshot({ ...params, mode: 'replay', confirmedRoles }).ok, false);
+  assert.equal(processMatchSnapshot({ ...params, snapshot: structuredClone(snapshot), confirmedRoles }).ok, false);
+  for (const invalid of [{}, { ...roles, [top]: 'MIDDLE' as const }, { ...roles, extra: 'TOP' as const }]) {
+    assert.equal(processMatchSnapshot({ ...params, confirmedRoles: { snapshot, roles: invalid } }).ok, false);
+  }
+  for (const changes of [{ premadeVerified: false }, { origin: 'json-import' as const }, { anonymized: true },
+    { demonstration: true }, { origin: 'lcu-history' as const }, { players: snapshot.players.slice(1) }]) {
+    const other = { ...snapshot, ...changes };
+    assert.equal(processMatchSnapshot({ ...params, snapshot: other, confirmedRoles: { snapshot: other, roles } }).ok, false);
+  }
+  snapshot.players[6]!.participantIdKnown = false;
+  const result = processMatchSnapshot({ ...params, confirmedRoles });
+  assert.ok(!result.ok || result.draft.lockedCard?.totalPoolYuan === 0);
+});
 
 function liveArbitrationSnapshot(): MatchSnapshot {
   const snapshot = structuredClone(sample) as MatchSnapshot;
@@ -364,6 +452,14 @@ test('P0-8 昨晚胜局、单排、模拟脱敏及导入伪造来源均留在复
     mode: 'live', supplementSession: session });
   assert.ok(live.ok);
   assert.equal(live.draft.nextConsecutiveLosses, 3);
+  const confirmedRoles = { snapshot: real, roles: Object.fromEntries(real.players.map((p, i) => [p.playerId, ROLES[i % 5]!])) };
+  const reviewedHistory = { snapshot: real, config, consecutiveLossesBefore: 2, confirmedRoles, supplementSession: session };
+  const checked = processMatchSnapshot(reviewedHistory);
+  assert.ok(checked.ok);
+  assert.equal(checked.draft.nextConsecutiveLosses, 3);
+  assert.equal(processMatchSnapshot({ ...reviewedHistory, supplementSession: {
+    ...session, matchIds: new Set([real.matchId]),
+  } }).ok, false);
 
   const excluded: MatchSnapshot[] = [
     { ...real, endedAt: new Date(start - 24 * 60 * 60_000).toISOString(), winningTeamId: real.ourTeamId },

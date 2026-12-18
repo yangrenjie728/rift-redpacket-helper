@@ -11,13 +11,14 @@ interface Props {
   snapshot: MatchSnapshot;
   value?: ProtectionEdits;
   overrides?: Partial<Record<string, Role>>;
+  rolesPending?: boolean;
   onChange: (next: ProtectionEdits) => void;
   onHold?: (editing: boolean) => void;
   desktop: boolean;
   disabled: boolean;
 }
 
-export function ProtectionReview({ snapshot, value = EMPTY, overrides, onChange, onHold, desktop, disabled }: Props) {
+export function ProtectionReview({ snapshot, value = EMPTY, overrides, rolesPending, onChange, onHold, desktop, disabled }: Props) {
   const [editing, setEditing] = useState(false);
   const [imageActive, setImageActive] = useState(false);
   const [error, setError] = useState('');
@@ -28,14 +29,15 @@ export function ProtectionReview({ snapshot, value = EMPTY, overrides, onChange,
     championLabel(championName(p.champion)) + ' · ' + p.displayName);
   const relevant = players.filter(p => supports.has(p.playerId));
   const known = relevant.filter(p => protectionTotal(withProtection(p, value.get(p.playerId)).stats) !== null);
+  const available = players.some(p => canEnter(p, 'healing') || canEnter(p, 'shielding'));
   const order = players.map((_, i) => i).sort((a, b) =>
     Number(supports.has(players[b]!.playerId)) - Number(supports.has(players[a]!.playerId)) ||
     Number(players[b]!.teamId === ourTeamId) - Number(players[a]!.teamId === ourTeamId));
   useEffect(() => {
-    if (!editing || !onHold) return;
+    if (!editing || !available || !onHold) return;
     onHold(true);
     return () => onHold(false);
-  }, [editing, onHold]);
+  }, [editing, available, onHold]);
 
   function close() {
     setEditing(false);
@@ -49,7 +51,6 @@ export function ProtectionReview({ snapshot, value = EMPTY, overrides, onChange,
       close();
     } catch (e) { setError((e as Error).message); }
   }
-  const available = players.some(p => canEnter(p, 'healing') || canEnter(p, 'shielding'));
   return <section className="card protection-panel" aria-label="队友治疗与护盾">
     <div className="spread">
       <h2>队友治疗与护盾</h2>
@@ -57,13 +58,14 @@ export function ProtectionReview({ snapshot, value = EMPTY, overrides, onChange,
         onClick={() => {
           if (editing) close();
           else { setDraft(draftFor(players, value)); setEditing(true); }
-        }}>{editing ? '取消' : !available ? '查看' : value.size ? '修改补录' : '补录'}</button>
+        }}>{editing ? (available ? '取消' : '收起') : !available ? '查看' : value.size ? '修改补录' : '补录'}</button>
     </div>
-    <p className="fine-print">{relevant.length ? '保护软辅已核对 ' + known.length + '/' + relevant.length +
+    <p className="fine-print">{rolesPending ? '确认分路后再核对保护专长。已补录的数据会跟随选手保留。'
+      : relevant.length ? '保护软辅已核对 ' + known.length + '/' + relevant.length +
       ' 人。' + (known.length === relevant.length ? '保护总量已纳入专长评分。' : relevant.length === 1
         ? (desktop ? '可手填或用截图补齐这名软辅的数据。' : '可手动补齐这名软辅的数据。') : '请补齐双方软辅的数据，再核对保护分。')
       : '本局没有识别到保护软辅，数值仅供复盘。'}</p>
-    {known.map(p => {
+    {!rolesPending && known.map(p => {
       const stats = withProtection(p, value.get(p.playerId)).stats;
       return <p className="protection-total" key={p.playerId}>{p.teamId === ourTeamId ? '我方' : '敌方'} {championLabel(championName(p.champion))}
         {value.has(p.playerId) ? ' · 含补录' : ' · 自动'}　{protectionTotal(stats)} 点</p>;

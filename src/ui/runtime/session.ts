@@ -17,6 +17,7 @@ import type {
 import { isDemonstrationSnapshot, validateFiveStackMatch, type MatchEligibility } from '../../lcu';
 import { scoreMatch } from '../../scoring';
 import type { ProtectionEdits } from '../../scoring/protection';
+import { completeLineup, type RoleConfirmation } from './role-review';
 import {
   ARBITRATION_TIMEOUT_MS,
   evaluateMatch,
@@ -116,6 +117,7 @@ export function processMatchSnapshot(params: {
   mode?: 'live' | 'replay';
   supplementSession?: SupplementSession;
   roleOverrides?: Partial<Record<string, Role>>;
+  confirmedRoles?: RoleConfirmation;
   reviews?: ReadonlyMap<string, PlayAdjustment>;
   protection?: ProtectionEdits;
 }): SnapshotIntakeResult {
@@ -136,6 +138,18 @@ export function processMatchSnapshot(params: {
     ourPlayers.length > 0 && ourPlayers.length <= 5 && ourPlayers.every((p) => p.afk !== true);
   if (!eligibility.eligible && !unverifiedReplay) return { ok: false, eligibility };
 
+  // A replay's overrides are never accepted in live mode, even for the same match ID.
+  // Confirm the exact pending capture, both rosters and the existing five-stack checks.
+  const confirmed = params.confirmedRoles;
+  if (confirmed && (replay || confirmed.snapshot !== snapshot || snapshot.premadeVerified !== true ||
+      (snapshot.origin !== 'live-lobby' && snapshot.origin !== 'lcu-history') ||
+      isDemonstrationSnapshot(snapshot) || !completeLineup(snapshot, confirmed.roles))) {
+    return { ok: false, eligibility: {
+      eligible: false, reason: 'not_five_stack', requiresManualReview: true,
+      message: '请在本局复核页核对双方分路，每队五个位置各选一人。',
+    } };
+  }
+
   const scored = scoreMatch(snapshot, {
     version: replay ? config.scoringVersion ?? 'v2' : 'v2',
     billingConfig: config,
@@ -145,10 +159,12 @@ export function processMatchSnapshot(params: {
     highlightImmunity: config.features.highlightImmunity,
     requireCompleteEvidence: !replay,
     allowStructuralPanelFallback: replay || (snapshot.origin === 'live-lobby' && snapshot.panelOnlyTrusted === true && snapshot.premadeVerified === true),
-    roleOverrides: replay ? params.roleOverrides : undefined,
+    roleOverrides: replay ? params.roleOverrides : confirmed?.roles,
     reviews: params.reviews,
     protection: params.protection,
   });
+
+  if (confirmed) scored.roleNotice = '房主已确认双方分路';
 
   const draft = evaluateMatch({
     matchId: snapshot.matchId,

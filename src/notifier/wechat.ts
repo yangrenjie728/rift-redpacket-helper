@@ -74,8 +74,8 @@ export function wechatReport(card: VerdictCard, options: { mode?: 'replay' | 'sc
     ...payments(card, name, preview ? '模拟' : '发'),
     reasonFor(card),
     card.panelNote && truncate(card.panelNote, 90),
-    card.scoreBoard?.some(p => p.projection) && '五人评分 · 只列主要加扣项',
-    ...(card.scoreBoard ?? []).map(scoreLine),
+    !card.roleConflict && card.scoreBoard?.some(p => p.projection) && '五人评分 · 只列主要加扣项',
+    ...(card.scoreBoard ?? []).map(p => card.roleConflict ? role(p) + ' ' + nickname(p) : scoreLine(p)),
   ].filter(Boolean).join('\n');
 }
 

@@ -1,6 +1,6 @@
 import type { MatchPlayer, MatchSnapshot, PlayerStats, Role } from '../shared';
 import { findArchetype } from './archetypes';
-import { resolveTeamRoles } from './roles';
+import { resolveMatchRoles } from './roles';
 
 export const MAX_PROTECTION = 10_000_000;
 export type ProtectionEdit = { healing?: number; shielding?: number };
@@ -21,11 +21,10 @@ export function protectionTotal(stats: PlayerStats): number | null {
 
 export function protectionRoles(snapshot: MatchSnapshot, overrides?: Partial<Record<string, Role>>) {
   const supports = new Set<string>();
-  for (const team of [100, 200]) {
-    const players = snapshot.players.filter(p => p.teamId === team);
-    for (const [player, role] of resolveTeamRoles(players, overrides)) {
-      if (findArchetype(role, player.champion) === 'enchanter') supports.add(player.playerId);
-    }
+  const { roles } = resolveMatchRoles(snapshot, overrides);
+  for (const player of snapshot.players) {
+    const role = roles[player.playerId];
+    if (role && findArchetype(role, player.champion) === 'enchanter') supports.add(player.playerId);
   }
   return supports;
 }
