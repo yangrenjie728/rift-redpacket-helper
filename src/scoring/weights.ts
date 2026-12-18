@@ -105,7 +105,9 @@ export const CORE_WEIGHTS: Record<Role, V2Weights> = {
 export const SPECIALTY_WEIGHTS: Record<Archetype, V2Weights> = {
   engage_tank: { cc: .57, durability: .27, mitigated: .10, takenShare: .06 },
   enchanter: { allyProtection: .84, cc: .16 },
-  mage_carry: { damageShare: .4, damageEfficiency: .37, cc: .23 },
+  // A damage support still carries vision and teamfight duties. Both correlated
+  // damage signals together use 35% of the 28% specialty budget (9.8% overall).
+  mage_carry: { damageShare: .20, damageEfficiency: .15, cc: .25, vision: .20, participation: .20 },
   tank_frontline: { durability: .48, mitigated: .20, takenShare: .12, cc: .20 },
   split_fighter: { tower: .48, goldRate: .26, damageEfficiency: .26 },
   ranged_specialist: { tower: .30, damageEfficiency: .46, cc: .24 },

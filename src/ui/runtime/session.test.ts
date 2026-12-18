@@ -105,6 +105,29 @@ test('双方任一队位置未齐时隐藏所有估分，房主确认后用同�
   assert.match(renderToStaticMarkup(createElement(ScoreBoard, { ...props, onEditRoles() {} })), /调整分路/);
 });
 
+test('频繁阵亡的扣分和自动分上限在桌面、微信及 KOOK 一致，分路待确认时全部隐藏', () => {
+  const { snapshot, params } = roleFixture();
+  const support = snapshot.players[4]!;
+  support.champion = 'Lux';
+  support.stats.deaths = 16;
+  const reports = () => {
+    const match = processMatchSnapshot(params);
+    assert.ok(match.ok);
+    const card = match.draft.lockedCard!;
+    const board = renderToStaticMarkup(createElement(ScoreBoard, { snapshot, scored: match.scored }));
+    return [board, wechatReport(card), verdictToPlainText(card), JSON.stringify(buildVerdictCardMessage(card))];
+  };
+  const [board, ...messages] = reports();
+  assert.match(board!, /自动分≤115/);
+  assert.match(board!, /递进扣分/);
+  for (const message of messages) assert.match(message, /频繁阵亡 -.*自动分上限 115/);
+  for (const p of snapshot.players.filter(p => p.teamId !== snapshot.ourTeamId)) {
+    p.role = null;
+    p.roleSource = 'unknown';
+  }
+  for (const message of reports()) assert.doesNotMatch(message, /频繁阵亡|自动分上限|自动分≤115|递进扣分/);
+});
+
 test('正式分路确认只绑定当前核实过的五排快照，拒绝跨局、重复、导入和试算覆盖', () => {
   const { snapshot, roles, params } = roleFixture();
   const top = snapshot.players[0]!.playerId;

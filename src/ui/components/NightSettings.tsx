@@ -149,6 +149,12 @@ export function NightSettings({ config, locked, players, openingReady, kook, tok
       {review && <Switch label="赛后先复核，再结算（可选 AI 判分）" disabled={locked} checked={review.enabled} onChange={review.set} />}
       <Switch label="锁单后自动复制微信战报" disabled={locked} checked={config.copyToClipboard}
         onChange={(copyToClipboard) => onApply({ ...config, copyToClipboard })} />
+      <details className="method">
+        <summary>频繁阵亡和输出辅助怎么算？</summary>
+        <p>每 10 分钟阵亡超过 3 次后递进扣分，达到 4 次时自动分最高 115。坦克前排、开团硬辅、节奏工具野的两条线分别为 3.5 和 4.5 次。短于 20 分钟的对局按 20 分钟折算这两条线。</p>
+        <p>输出辅助的伤害占比与伤害转化合计占 9.8%，更看重视野、控制与参团。公审线仍为低于 70 分。</p>
+        <p>如果阵亡换来了关键收益，在赛后复核中补充时间、行动和结果。房主确认的 AI 调整在自动分后生效，每人最多 ±15 分。</p>
+      </details>
     </section>
     <section className="card"><h2>KOOK 群机器人 <small>可选</small></h2>
       <Switch label="启用群机器人" disabled={locked} checked={kook.enabled}

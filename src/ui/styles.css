@@ -219,6 +219,7 @@ textarea { display: block; resize: vertical; }
 .score-readout { display: grid; text-align: end; justify-items: end; gap: 1px; color: var(--muted); }
 .score-readout b { color: var(--text); font-size: clamp(25px, 5vw, 33px); line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.05em; }
 .score-readout > span { font-size: 11px; }
+.score-readout .death-limit { color: var(--gold-ink); white-space: nowrap; }
 .score-up .score-readout b { color: var(--green); }
 .score-light .score-readout b { color: var(--gold-ink); }
 .score-heavy .score-readout b { color: var(--red); }

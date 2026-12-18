@@ -170,12 +170,12 @@ export function buildMetrics(
     survival: metric('存活稳定性', deaths === null ? null : 1 / (1 + deaths / minutes * 4), .61, '死亡/10 分钟', {
       reference: b => (1 / b - 1) * 10 / 4, raw: rate(deaths, 10), ...activityBounds,
     }, 1),
-    damageShare: metric('输出效率 · 队内伤害', damageShare, DAMAGE_SHARE[role], '%', {
+    damageShare: metric('输出效率 · 队内伤害', damageShare, archetype === 'mage_carry' ? .15 : DAMAGE_SHARE[role], '%', {
       reference: b => b * 100, raw: damageShare === null ? null : damageShare * 100,
       ...(team.totalDamage === null && reportedDamageShare !== null ? { valueBounds: [0, 1] } : {}),
     }, 1),
     damageEfficiency: metric('输出效率 · 伤害/经济', damage === null || gold === null || gold === 0 ? null :
-      damage / gold, role === 'UTILITY' ? 1.02 : role === 'BOTTOM' ? 1.8 : 1.6, '伤害/经济'),
+      damage / gold, archetype === 'mage_carry' ? 1.35 : role === 'UTILITY' ? 1.02 : role === 'BOTTOM' ? 1.8 : 1.6, '伤害/经济'),
     tower: metric('推塔贡献', tower === null ? null : Math.log1p(Math.min(won ? 260 : 320, tower) / 75),
       Math.log1p((role === 'BOTTOM' ? 112 : 100) / 75), '伤害/分钟', { reference: b => Math.expm1(b) * 75, raw: tower },
       Math.log1p((won ? 260 : 320) / 75)),

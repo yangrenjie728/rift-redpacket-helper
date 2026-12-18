@@ -4,6 +4,7 @@ import {
   type PlayAdjustment, type PlayerScore, type Role, type ScoreDimension, type ScoredMatch, type ScoringVersion, type TimelineEvent,
 } from '../shared';
 import { ARCHETYPE_LABELS, championName, findArchetype } from './archetypes';
+import { deathCost, deathRisk, gainAllowance } from './death-risk';
 import { scoreMatchV1 } from './engine-v1';
 import { buildMetrics, clamp, teamContext, type Bounds, type Metric } from './metrics';
 import { resolveMatchRoles, type RoleAssignments } from './roles';
@@ -44,6 +45,7 @@ type Range = [low: number, point: number, high: number];
 interface Assessment {
   player: MatchPlayer;
   role?: Role;
+  risk?: PlayerScore['deathRisk'];
   archetype?: ReturnType<typeof findArchetype>;
   metrics: ReturnType<typeof buildMetrics>;
 }
@@ -122,7 +124,25 @@ function evaluatePlayer(
   if (item.archetype) scoreGroup(SPECIALTY_WEIGHTS[item.archetype], SPECIALTY_WEIGHT, true);
   const adjust = (range: Range) => range.map((score) =>
     clamp(score * (calibration?.scale ?? 1) + (calibration?.offset ?? 0))) as Range;
-  return { assessment: item, raw: adjust(raw), absolute: adjust(absolute), coverage: clamp(coverage / Math.max(availableWeight, 1e-8), 0, 1), dimensions };
+  const calibrated = adjust(raw);
+  const personal = adjust(absolute);
+  if (item.risk) {
+    const before = calibrated[1];
+    const cost = deathCost(item.risk);
+    // Apply the same observed cost at both evidence bounds. It carries no
+    // additional evidence weight and must not be counted as calibration.
+    for (const i of [0, 1, 2] as const) {
+      calibrated[i] = clamp(calibrated[i] - cost);
+      personal[i] = clamp(personal[i] - cost);
+    }
+    dimensions.push({
+      key: 'excessDeaths', label: '频繁阵亡', weight: 0, absolute: -cost, laneAdvantage: null,
+      contribution: calibrated[1] - before, ourValue: item.risk.rate, referenceValue: item.risk.threshold,
+      enemyValue: null, unit: '次/10 分钟', evidence: 'absolute',
+    });
+  }
+  return { assessment: item, raw: calibrated, absolute: personal,
+    coverage: clamp(coverage / Math.max(availableWeight, 1e-8), 0, 1), dimensions };
 }
 
 const encompass = ([low, high]: Bounds, point: number): Bounds =>
@@ -184,6 +204,7 @@ function comparisonBounds(mine: Metric, rival: Metric, baseline: number): Bounds
 interface Point {
   raw: number;
   absolute: number;
+  allowance: number;
 }
 
 /**
@@ -199,7 +220,10 @@ function normalized(points: Point[], won: boolean, trace?: { factor: number; tea
       const b = points[j]!;
       const lower = a.raw >= b.raw ? b : a;
       const weakness = clamp(((won ? .16 : -.04) - lower.absolute) / (won ? .51 : .44), 0, 1);
-      const cap = 15 + (won ? 56 : 43) * weakness;
+      // Limit gains at the source of each symmetric transfer, never by
+      // clipping a final score. This preserves both the mean and rank bounds.
+      const higher = a.raw >= b.raw ? a : b;
+      const cap = 15 + (won ? 56 : 43) * Math.min(weakness, higher.allowance);
       const transfer = clamp((a.raw - b.raw) * (won ? 112 : 100), -cap, cap);
       deltas[i]! += transfer;
       deltas[j]! -= transfer;
@@ -229,15 +253,17 @@ function roundTeam(values: number[]) {
 function rankBounds(values: RatedPlayer[], won: boolean): [number, number][] {
   return values.map((_, i) => {
     const extreme = (endpoint: 0 | 2) => normalized(values.map((p, j) => {
-      const end = i === j ? endpoint : 2 - endpoint;
-      return { raw: p.raw[end]!, absolute: p.absolute[end]! };
+      const end = i === j ? endpoint : endpoint === 2 ? 0 : 2;
+      return point(p, end);
     }), won)[i]!;
     // Largest-remainder rounding places each result between its floor/ceiling tenths.
     return [Math.floor(extreme(0) * 10) / 10, Math.ceil(extreme(2) * 10) / 10];
   });
 }
 
-const point = (p: RatedPlayer): Point => ({ raw: p.raw[1], absolute: p.absolute[1] });
+function point(p: RatedPlayer, index: 0 | 1 | 2): Point {
+  return { raw: p.raw[index], absolute: p.absolute[index], allowance: gainAllowance(p.assessment.risk) };
+}
 const payerTier = (score: number) => score >= 85 ? 0 : score >= 70 ? 1 : 2;
 
 function settlementMayChange(
@@ -336,7 +362,8 @@ function assessTeam(match: MatchSnapshot, players: MatchPlayer[], roles: RoleAss
   return players.map((player) => {
     const role = roles[player.playerId];
     const archetype = role && findArchetype(role, player.champion);
-    return { player, role, archetype, metrics: buildMetrics(match, player, role ?? 'MIDDLE', archetype, context) };
+    const risk = role && deathRisk(player.stats, match.durationMs, archetype);
+    return { player, role, archetype, risk, metrics: buildMetrics(match, player, role ?? 'MIDDLE', archetype, context) };
   }).sort((a, b) => (a.role ? ROLES.indexOf(a.role) : ROLES.length) -
     (b.role ? ROLES.indexOf(b.role) : ROLES.length) || compareId(a.player.playerId, b.player.playerId));
 }
@@ -429,7 +456,7 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
   const rated = rate(ours, theirs);
   const won = match.ourTeamId === match.winningTeamId;
   const trace = rated.map(() => ({ factor: 0, team: 0 }));
-  const values = roundTeam(normalized(rated.map(point), won, trace));
+  const values = roundTeam(normalized(rated.map(p => point(p, 1)), won, trace));
   const timeline = analyzeTimeline(
     new Set(match.players.map((p) => p.participantId)).size === match.players.length
       ? match : { ...match, timeline: null },
@@ -460,6 +487,7 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
       playerId: player.playerId, displayName: player.displayName, champion: championName(player.champion),
       role: assessment.role ?? 'MIDDLE', roleKnown: assessment.role !== undefined,
       archetype: assessment.archetype ? ARCHETYPE_LABELS[assessment.archetype] : undefined,
+      ...(assessment.risk && { deathRisk: assessment.risk }),
       ...(review && { review }),
       ...((reviewed || total !== null || display.allyHealing != null || display.allyShielding != null) && {
         protection: { healing: display.allyHealing, shielding: display.allyShielding, total, reviewed },
@@ -480,6 +508,9 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
   const reasons: string[] = [];
   if ((options.requireCompleteEvidence || options.allowStructuralPanelFallback) && ours.length === 5 && theirs.length === 5) {
     reasons.push(...panelIntegrityReasons(protection.integrity));
+  } else if (ours.some(({ player: { stats } }) =>
+    stats.missingKda?.includes('deaths') || !Number.isSafeInteger(stats.deaths) || stats.deaths < 0)) {
+    reasons.push('阵亡数缺失，无法核实频繁阵亡的评分影响');
   }
   if (!knownTeams) reasons.push('无法核实我方阵营或胜负');
   if (match.timeline && !match.timeline.frames.length) reasons.push('时间轴存在，缺少可核对的对局帧');

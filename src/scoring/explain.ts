@@ -74,15 +74,40 @@ export function explainScore(player: PlayerScore) {
 }
 
 export function scoreHighlights(player: PlayerScore): string[] {
-  const items = explainScore(player)?.main.map(item => item.label + ' ' + signed(item.tenths)) ?? [];
+  const explanation = explainScore(player);
+  const items = explanation?.main.map(item => item.label + ' ' + signed(item.tenths)) ?? [];
+  const deaths = explanation?.items.find(i => i.key === 'excessDeaths');
+  if (deaths && deaths.tenths < 0 && !explanation?.main.includes(deaths)) {
+    items.push(deaths.label + ' ' + signed(deaths.tenths));
+  }
+  if (player.deathRisk?.limited) items.push('自动分上限 115');
   if (player.review) items.push('AI 复核 ' + signed(player.review.delta * 10));
   return items;
+}
+
+// A rounded 3.00 or 4.00 must not contradict which side of a cutoff the game is on.
+function deathRateText(rate: number, threshold: number) {
+  const shown = Number(rate.toFixed(2));
+  if (rate > threshold && shown === threshold) return '略高于 ' + threshold;
+  if (rate < threshold + 1 && shown === threshold + 1) return '略低于 ' + (threshold + 1);
+  return String(shown);
+}
+
+export function deathRiskNote({ deathRisk: risk }: PlayerScore) {
+  if (!risk) return '';
+  const period = risk.shortGame ? '短局按 20 分钟折算，' : '';
+  const limit = risk.limited ? '已达到每 10 分钟 ' + (risk.threshold + 1) + ' 次，自动分上限 115。' : '';
+  return period + '每 10 分钟阵亡 ' + deathRateText(risk.rate, risk.threshold) + ' 次，超过 ' +
+    risk.threshold + ' 次的部分递进扣分。' + limit;
 }
 
 export function metricReading(item: ScoreItem, kind: 'own' | 'rival' | 'reference' = 'own') {
   const d = item.dimensions[0]!;
   const value = kind === 'reference' ? d.referenceValue ?? null : kind === 'rival' ? d.enemyValue : d.ourValue;
   if (value === null) return '未提供';
+  if (item.key === 'excessDeaths' && kind === 'own' && d.referenceValue != null) {
+    return deathRateText(value, d.referenceValue) + ' ' + d.unit;
+  }
   const lower = kind === 'rival' ? d.enemyValueIsLowerBound : kind === 'own' && d.ourValueIsLowerBound;
   const unit = d.unit === 'KP%' || d.unit === '折算占比' ? '%' : d.unit;
   const shown = d.unit === '折算占比' ? value * 100 : value;

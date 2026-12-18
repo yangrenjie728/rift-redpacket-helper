@@ -32,6 +32,13 @@ export interface PlayAdjustment {
 
 export interface PlayerScore extends MatchPlayerRef {
   review?: PlayAdjustment;
+  /** Extra V2 adjustment only. The rate uses at least 20 minutes of exposure. */
+  deathRisk?: {
+    rate: number;
+    threshold: number;
+    shortGame: boolean;
+    limited: boolean;
+  };
   /** Approved values stay on the scorecard, never in the captured match. */
   protection?: {
     healing: number | null;

@@ -151,6 +151,7 @@ export function ScoreBoard({ scored, snapshot, overrides, onOverride, onEditRole
             </span>
             <span className="score-readout">
               <b>{conflict ? '—' : player.normalizedScore.toFixed(1)}</b>
+              {!conflict && player.deathRisk?.limited && <span className="death-limit">自动分≤115</span>}
               {!conflict && player.review && <span className={tone(player.review.delta)}>AI 复核 {signed(player.review.delta * 10)}</span>}
               {!conflict && previous && <span>旧版 {previous.normalizedScore.toFixed(1)}</span>}
               <span>{conflict || player.roleKnown === false ? '分路待确认' : status || band.label}</span>

@@ -30,7 +30,8 @@ const nativeMessages = new Set([
 ]);
 
 export function PlayReview({ snapshot, scored, onChange, disabled, onHold }: Props) {
-  const [selected, setSelected] = useState(scored.scores[0]?.playerId);
+  const [selected, setSelected] = useState(() =>
+    (scored.scores.find(s => s.deathRisk?.limited) ?? scored.scores[0])?.playerId);
   const score = scored.scores.find(s => s.playerId === selected) ?? scored.scores[0];
   if (!score) return null;
 
@@ -116,6 +117,11 @@ function ReviewEditor({ snapshot, score, onChange, disabled, onHold }: Omit<Prop
       {score.review && <button className="btn secondary small" type="button" disabled={disabled}
         onClick={() => apply(null)}>撤销调整</button>}
     </div>
+    {score.deathRisk && <div className="banner amber">
+      <strong>这 {player.stats.deaths} 次阵亡中有有效牺牲吗？</strong>
+      <p>请补充时间、主动做了什么、保住了谁或换到了什么。阵亡次数已计入自动分，AI 只评新增的操作和影响。</p>
+      {score.deathRisk.limited && <p>115 分上限只约束自动分，采纳的调整另计。</p>}
+    </div>}
     {score.review && <div className="play-result">
       <strong>已采纳 {deltaLabel(score.review.delta)} 分 · 当前 {scoreLabel(score.normalizedScore)}</strong>
       <p>{score.review.reason}</p>
@@ -135,7 +141,8 @@ function ReviewEditor({ snapshot, score, onChange, disabled, onHold }: Omit<Prop
       <label className="play-note">
         <span className="spread"><b>补充关键表现</b><span className="fine-print">{note.length}/500</span></span>
         <textarea rows={3} maxLength={500} value={note} onChange={e => { reset(); setNote(e.target.value); }}
-          placeholder="例如，18 分钟大招击飞三人，掩护 AD 撤退。31 分钟独自追击阵亡，随后对方拿到大龙。" />
+          placeholder={score.deathRisk ? '例如，24 分钟替残血打野挡住关键技能，自己阵亡，打野存活并抢到大龙。'
+            : '例如，18 分钟大招击飞三人，掩护 AD 撤退。31 分钟独自追击阵亡，随后对方拿到大龙。'} />
       </label>
       <div className="spread play-submit">
         <span className="fine-print">点击后将通过已登录的 Codex 发送该队友的脱敏战绩、已核对的保护数据、时间线摘要和补充内容。请用英雄名，勿填真实姓名、账号或密钥。</span>

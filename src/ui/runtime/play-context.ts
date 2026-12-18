@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CHAMPION_IDS, championName } from '../../scoring/archetypes';
+import { deathRiskNote } from '../../scoring/explain';
 import { ROLES, type MatchPlayer, type MatchSnapshot, type PlayerScore } from '../../shared';
 
 const monsters = { baron: '大龙', dragon: '小龙', elderDragon: '远古龙', herald: '先锋', voidGrub: '巢虫', other: '史诗野怪' };
@@ -98,6 +99,7 @@ export function buildPlayContext(snapshot: MatchSnapshot, score: PlayerScore, no
     (protection.reviewed ? '房主核对' : '面板') + ' · 队友治疗 ' + (protection.healing ?? '未知') +
     '，队友护盾 ' + (protection.shielding ?? '未知') + '，合计 ' + (protection.total ?? '未知') + '。勿重复计分。',
   ] : [];
+  if (score.deathRisk) summary.push('自动分已计入频繁阵亡。' + deathRiskNote(score));
   const limited = partial || summary.length + periods.length + events.length > 75;
   if (limited && events.length) summary.push('时间轴仅有部分记录，未记录不代表未参与');
   return {

@@ -74,6 +74,24 @@ test('过长时间线保留分段和最近事件，标记不完整，逐项符�
   assert.match(events.at(-1)!, /1:39/);
 });
 
+test('复核频繁阵亡时保留自动分、已计扣分和保护说明，长时间线保留最近事件', () => {
+  const { snapshot, score, player } = fixture();
+  player.stats.deaths = 16;
+  score.deathRisk = { threshold: 3, rate: 16 * 600_000 / snapshot.durationMs, limited: true, shortGame: false };
+  score.protection = { healing: 800, shielding: 900, total: 1700, reviewed: true };
+  snapshot.timeline = { frames: [], events: Array.from({ length: 100 }, (_, i) => ({
+    type: 'multiKill', timestampMs: 1000 * i, participantId: player.participantId, count: 2,
+  })) };
+  const { automaticScore, events } = buildPlayContext(snapshot, score, '主动挡住关键技能保住打野');
+  assert.equal(automaticScore, 109.4);
+  assert.equal(events.length, 75);
+  assert.ok(events.every(e => e.length <= 120 && !e.includes(player.displayName) && !e.includes(player.playerId)));
+  assert.match(events[0]!, /房主核对.*1700/);
+  assert.match(events[1]!, /自动分已计入频繁阵亡.*自动分上限 115/);
+  assert.match(events[2]!, /部分记录/);
+  assert.match(events.at(-1)!, /1:39/);
+});
+
 test('密钥、空白、超长备注无请求，胜负未知不填造。拒绝越界、字段缺失和不可信判分回执', () => {
   const { snapshot, score } = fixture();
   for (const bad of ['   ', 'API_KEY=example', 'KOOK Bot Token', 'sk-example', '先'.repeat(501)]) {

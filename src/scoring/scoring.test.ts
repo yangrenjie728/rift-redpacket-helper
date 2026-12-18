@@ -5,6 +5,9 @@ import { AppConfigSchema, ROLES, type MatchSnapshot, type PlayerStats, type Team
 import { evaluateMatch, resolveArbitration } from '../billing';
 import { resolveMatchRoles } from './roles';
 import { protectionRoles } from './protection';
+import { deathCost, deathRisk } from './death-risk';
+import { deathRiskNote, explainScore, metricReading, scoreHighlights } from './explain';
+import { createSyntheticPanelSnapshot } from '../../fixtures/panel-only-sample';
 import {
   interpolateParticipantPosition,
   normalizeTeamScores,
@@ -250,6 +253,157 @@ function bill(match: MatchSnapshot) {
     scored: scoreMatch(match), consecutiveLossesBefore: 0, config: AppConfigSchema.parse({}),
   });
 }
+
+test('频繁阵亡按时长递进，短局按 20 分钟折算，三类前排有额外余量', () => {
+  const stats = completeMatch().players[0]!.stats;
+  const at = (deaths: number, minutes: number, type?: Parameters<typeof deathRisk>[2]) =>
+    deathRisk({ ...stats, deaths }, minutes * 60_000, type);
+  assert.equal(at(9, 30), undefined);
+  assert.equal(at(6, 8), undefined);
+  assert.equal(at(7, 8)?.shortGame, true);
+  assert.equal(at(7, 8)?.limited, false);
+  assert.equal(at(8, 12)?.limited, true);
+  assert.equal(at(12, 30)?.limited, true);
+  assert.equal(at(12, 40), undefined);
+  for (const type of ['engage_tank', 'tank_frontline', 'utility_tank_jungle'] as const) {
+    assert.equal(at(7, 20, type), undefined);
+    assert.equal(at(8, 20, type)?.limited, false);
+    assert.equal(at(9, 20, type)?.limited, true);
+  }
+  const costs = [10, 11, 12, 13, 14, 15, 16, 17].map(d => deathCost(at(d, 30)!));
+  for (let i = 2; i < costs.length; i++) {
+    assert.ok(costs[i]! - costs[i - 1]! > costs[i - 1]! - costs[i - 2]!);
+  }
+  assert.equal(deathCost(at(50, 20)!), .35);
+  assert.equal(at(16, 0), undefined);
+  assert.equal(at(Number.NaN, 30), undefined);
+});
+
+function damageSupportPanel() {
+  const match: MatchSnapshot = createSyntheticPanelSnapshot();
+  const support = setStats(match, 'UTILITY', { kills: 2, deaths: 16, assists: 11, visionScore: 76,
+    damageToChampions: 18500, wardsKilled: 9, controlWardsBought: 6, crowdControlSeconds: 58, goldEarned: 9000 });
+  support.champion = 'Lux';
+  match.players[9]!.champion = 'Seraphine';
+  setStats(match, 'BOTTOM', { kills: 12, deaths: 8, assists: 5, damageToChampions: 36000, goldEarned: 18000 });
+  return { match, support };
+}
+
+test('输出辅助两项伤害合计 9.8%，高死亡会压低自动分，阵亡明细加回总分', () => {
+  const { match, support } = damageSupportPanel();
+  const panel = { allowStructuralPanelFallback: true };
+  const result = scoreMatch(match, panel);
+  const p = result.scores[4]!;
+  const e = explainScore(p)!;
+  const damage = e.items.filter(i => ['damageShare', 'damageEfficiency'].includes(i.key));
+  assert.ok(Math.abs(damage.reduce((sum, d) => sum + d.weight, 0) - .098) < 1e-10);
+  assert.ok(Math.abs(e.items.reduce((sum, d) => sum + d.weight, 0) - 1) < 1e-10);
+  assert.equal(p.deathRisk?.limited, true);
+  assert.ok(e.items.some(i => i.key === 'excessDeaths' && i.tenths < 0 && !i.paired));
+  assert.ok(p.normalizedScore < result.scores[3]!.normalizedScore);
+  assert.match(scoreHighlights(p).join(' '), /频繁阵亡 -.*自动分上限 115/);
+  for (const hero of ['Lux', 'Zyra', 'Brand']) {
+    support.champion = hero;
+    let previous = Infinity;
+    for (let deaths = 8; deaths <= 20; deaths++) {
+      support.stats.deaths = deaths;
+      const { scores } = scoreMatch(match, panel);
+      const row = scores[4]!;
+      assert.ok(row.normalizedScore <= previous);
+      previous = row.normalizedScore;
+      assert.equal(scores.reduce((s, x) => s + Math.round(x.normalizedScore * 10), 0), 5000);
+      const detail = explainScore(row)!;
+      assert.equal(1000 + detail.positive + detail.negative + detail.team + detail.calibration, Math.round(row.normalizedScore * 10));
+      assert.equal(row.deathRisk?.limited ?? false, deaths >= 12);
+    }
+  }
+});
+
+test('阵亡频率在临界点按实际时长计算，明细显示临界点的正确一侧', () => {
+  const { match, support } = damageSupportPanel();
+  for (const [deaths, seconds, label] of [[9, 1799, '略高于 3'], [12, 1801, '略低于 4']] as const) {
+    support.stats.deaths = deaths;
+    match.durationMs = seconds * 1000;
+    const player = scoreMatch(match, { allowStructuralPanelFallback: true }).scores[4]!;
+    assert.equal(player.deathRisk?.limited, false);
+    assert.ok(deathRiskNote(player).includes(label));
+    assert.ok(metricReading(explainScore(player)!.items.find(i => i.key === 'excessDeaths')!).includes(label));
+    assert.doesNotMatch(scoreHighlights(player).join(' '), /上限/);
+  }
+});
+
+test('控制缺项可能跨过 70 分时不计费，阵亡扣分在两端都生效', () => {
+  const { match, support } = damageSupportPanel();
+  const trial = (crowdControlSeconds: number | null) => {
+    support.stats.crowdControlSeconds = crowdControlSeconds;
+    return scoreMatch(match, { allowStructuralPanelFallback: true });
+  };
+  support.stats.deaths = 15;
+  assert.ok(trial(0).scores[4]!.normalizedScore < 70);
+  assert.ok(trial(120).scores[4]!.normalizedScore >= 70);
+  const uncertain = trial(null);
+  assert.equal(uncertain.billingEligibility?.eligible, false);
+  assert.match(uncertain.billingEligibility!.reasons.join(' '), /缺项上下界/);
+  support.stats.deaths = 16;
+  assert.ok(trial(120).scores[4]!.normalizedScore < 70);
+  assert.equal(trial(null).billingEligibility?.eligible, true);
+});
+
+test('自动分 115 不收款，房主确认有效牺牲才可过线，撤销和超限建议不影响原分', () => {
+  const { match, support } = damageSupportPanel();
+  Object.assign(support.stats, { kills: 10, deaths: 12, assists: 22, visionScore: 130, damageToChampions: 46500,
+    wardsKilled: 16, controlWardsBought: 9, crowdControlSeconds: 90, goldEarned: 11500 });
+  for (const p of match.players.slice(0, 4)) Object.assign(p.stats, {
+    kills: 6, assists: 2, deaths: 9, damageToChampions: 13600, visionScore: 19,
+    crowdControlSeconds: 9, goldEarned: 10400, turretDamage: 1400,
+  });
+  setStats(match, 'TOP', { kills: 0, assists: 1, damageToChampions: 3000, turretDamage: 0,
+    goldEarned: 7700, damageTaken: 5000, damageSelfMitigated: 1900, crowdControlSeconds: 2 });
+  const original = structuredClone(match);
+  const trial = (delta?: number) => {
+    const scored = scoreMatch(match, {
+      allowStructuralPanelFallback: true,
+      reviews: delta == null ? undefined : new Map([[support.playerId, { delta, reason: '挡住关键技能保住打野' }]]),
+    });
+    return evaluateMatch({ matchId: match.matchId, won: true, scored, config: AppConfigSchema.parse({}),
+      consecutiveLossesBefore: 0, nowMs: 0 });
+  };
+  const automatic = trial();
+  assert.equal(automatic.scored.scores[4]!.normalizedScore, 115);
+  assert.equal(automatic.lockedCard!.totalPoolYuan, 0);
+  const reviewed = trial(3);
+  assert.equal(reviewed.scored.scores[4]!.normalizedScore, 118);
+  assert.deepEqual(reviewed.scored.scores.slice(0, 4), automatic.scored.scores.slice(0, 4));
+  assert.deepEqual(reviewed.lockedCard!.payments[0]!.eligibleRecipients.map(p => p.playerId), [support.playerId]);
+  assert.equal(trial(15).scored.scores[4]!.normalizedScore, 130);
+  assert.deepEqual(trial(16).scored, automatic.scored);
+  assert.deepEqual(trial().scored, automatic.scored);
+  assert.deepEqual(match, original);
+  support.stats.crowdControlSeconds = null;
+  assert.equal(trial().scored.billingEligibility?.eligible, true);
+  assert.equal(trial().lockedCard!.totalPoolYuan, 0);
+  assert.equal(trial(3).lockedCard!.totalPoolYuan, 2);
+});
+
+test('频繁阵亡的限制与证据上下界共用，缺死亡不当零，不影响高光免死', () => {
+  const { match, support } = damageSupportPanel();
+  const score = () => scoreMatch(match, { allowStructuralPanelFallback: true, highlightImmunity: true });
+  const initial = score();
+  assert.ok(initial.billingEligibility?.eligible);
+  assert.ok(initial.scores[4]!.normalizedScore < 70);
+  support.stats.missingKda = ['deaths'];
+  assert.equal(score().scores[4]!.deathRisk, undefined);
+  assert.equal(score().billingEligibility?.eligible, false);
+  assert.equal(scoreMatch(match).billingEligibility?.eligible, false);
+  delete support.stats.missingKda;
+  support.stats.pentakills = 1;
+  const immune = score();
+  assert.equal(immune.scores[4]!.hasImmunity, true);
+  assert.equal(immune.scores[4]!.normalizedScore, initial.scores[4]!.normalizedScore);
+  const draft = evaluateMatch({ matchId: match.matchId, won: true, scored: immune, config: AppConfigSchema.parse({}),
+    consecutiveLossesBefore: 0, nowMs: 0 });
+  assert.ok(!draft.lockedCard!.payments.some(p => p.payer.playerId === support.playerId));
+});
 
 test('V2 职业模板是赛前静态分工，硬辅/软辅/输出辅跨模板专长采用绝对值', () => {
   const match = completeMatch();
