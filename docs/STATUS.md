@@ -5,9 +5,10 @@
 ---
 
 ## 当前全局状态总览
+- T12 支持在「当前对局」核对双方分路并重算。原有公审线、金额、评分权重和赛前五排校验不变。使用入口见 [README](../README.md#赛后确认或调整分路)。
 - T11 按房主要求移除 MVP 豁免，调整配置与仲裁契约，兼容旧设置。`PlayerScore.protection` 标明治疗、护盾、合计和是否含补录。保留固定金额、高光免死、败局仲裁与五排校验。
 - T10 桌面复核功能已通过本机验证。为展示房主确认的个人评分修正，`PlayerScore` 增加了可选的 `review` 字段（分值和理由）。采集快照不变，导入文件里的修正不会生效。
-- **当前阶段**：T00～T06B、T08～T11 已完成。Windows 房主可在赛后核对保护数据、选用 AI 判分、复制微信投票与战报、手动记账。T07 仍需国服真机核对和有效校准样本。
+- **当前阶段**：T00～T06B、T08～T12 已完成。Windows 房主可在赛后核对分路和保护数据、选用 AI 判分、复制微信投票与战报、手动记账。T07 仍需国服真机核对和有效校准样本。
 - **最新可用文档**：
   - 完整版 PRD：[docs/PRD.md](./PRD.md)
   - 群友确认版 PRD（Markdown）：[docs/PRD_BRIEF.md](./PRD_BRIEF.md)
@@ -18,9 +19,18 @@
 
 ## 交接日志（按时间倒序，最新写在最上面）
 
+### [2026-12-19 00:35] Kristian-ssage / Codex — T12 正式分路复核与上中错位修复
+
+- [e6c2927](https://github.com/yangrenjie728/rift-redpacket-helper/commit/e6c2927308965afcfffdc21c82d9f3ed8668584c) 在 `src/scoring/roles.ts` 用已有赛后时间轴第 2 至 10 分钟的有效位置、野怪和补刀数据检查历史标签。评分、辅助保护与复盘共用分路结果。明确的客户端位置优先，房主可手动更正。两队位置冲突时通过 `VerdictCard.roleConflict` 隐藏估分，`ScoredMatch.roleNotice` 说明分路来源。
+- `src/ui/App.tsx` 和 `RolePicker.tsx` 在正式复核页调整双方分路。同队可互换，重算保留保护补录，实际换路会清除已采纳的 AI 调整。仅当前核实过的快照可用，未确认评分前不发战报。只读查看保护数据不再阻塞确认。
+- Windows 本机通过 `npm ci`、`npm test` 194/194（含 ACE 静态检查）、`npm run build`、`cargo test --locked` 和带 custom-protocol 的 Release 测试各 16/16、`npm run tauri -- build --no-bundle -- --locked`、`node scripts/offline.mjs`。GNU 链接阶段有已有的资源清单警告，生成了 EXE 和 WebView2Loader.dll。
+- 使用合成赛后数据与模拟桌面桥接实测换路、补录、AI 调整失效、未确认不记账、锁单去重、关闭常规复核仍核对异常分路和无法确认时的 0 元分支。另回放了本地五份脱敏战绩。未代替房主结算或向外发送真实战报。
+- 下一步优先推进 T07，收集赛前已核实且房主确认过双方实际分路的样本，重点核对前期换线和游走。已锁账单与原始导出不回写，弱证据仍需人工核对。请在下一局开始前完成上局复核。
+
 ### [2026-12-19 00:04] Kristian-ssage / Codex — T12 已认领
 
 - 在 `feat/T12-lane-review` 处理赛后分路确认、时间轴辅助识别与评分重算。保持结算线、五排核验和原始采集快照不变。T07 继续独立进行。
+- 共享契约预告。为避免将分路冲突时的估分作为正式结果展示，计划给 `VerdictCard` 增加可选的 `roleConflict`，给 `ScoredMatch` 增加可选的 `roleNotice` 说明分路来源。影响仅限评分、卡片说明与战报展示，旧记录仍可读取。
 
 ### [2026-12-12 15:50] Kristian-ssage / Codex — T11 赛后保护数据与胜局结算
 

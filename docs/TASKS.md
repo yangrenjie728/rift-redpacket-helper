@@ -30,7 +30,7 @@
 | **T09** | Windows x64 自动构建和单文件离线复盘 | `.github/workflows/`, `scripts/offline.mjs`, `package.json`, 相关说明 | T06B, T08 | `DONE` | Kristian-ssage / Codex | [74577c8](https://github.com/yangrenjie728/rift-redpacket-helper/commit/74577c86a930e91684f910338ebe81fbdaa8466a) · 2026-12-12 12:08 | [Windows x64](../.github/workflows/windows.yml) 自动测试、生成便携包并验证窗口启动。[离线复盘](../scripts/offline.mjs) 可单独打开，不打包私有配置或战绩。 |
 | **T10** | 控龙归属与赛后 AI 复核 | `src/lcu/`、`src/scoring/`、`src/shared/`、`src/ui/`、`src-tauri/` | T09 | `DONE` | Kristian-ssage / Codex | [0fe7064](https://github.com/yangrenjie728/rift-redpacket-helper/commit/0fe7064367150d35afdd1c63e37f4db948c3af99) · 2026-12-12 14:53 | [控龙归属](../src/lcu/normalize.ts) 已按最后击杀阵营核验。[复核界面](../src/ui/components/PlayReview.tsx) 和 [桌面命令](../src-tauri/src/judge.rs) 支持赛后确认或撤销单人调整。 |
 | **T11** | 赛后保护数据补录和胜局直接结算 | 采集、评分、账单、通知、UI、Tauri、共享契约 | T10 | `DONE` | Kristian-ssage / Codex | [a225638](https://github.com/yangrenjie728/rift-redpacket-helper/commit/a2256388d53db2e90519dfe551e730a6f6775531) · 2026-12-12 15:50 | [赛后补录](../src/ui/components/ProtectionReview.tsx)、[截图核验](../src-tauri/src/protection.rs)、[胜局结算](../src/billing/rules.ts)。 |
-| **T12** | 正式赛后分路确认与错位评分修复 | 评分、UI、相关测试与说明、窗口标识 | T11 | `IN_PROGRESS` | Kristian-ssage / Codex | `feat/T12-lane-review` · 2026-12-19 00:04 | 在复核页核对双方分路并按实际位置重新评分。用前期时间轴识别错位，证据不够时交给房主。保留原公审线、锁单和五排校验。 |
+| **T12** | 正式赛后分路确认与错位评分修复 | 评分、UI、共享契约、战报展示、相关测试与说明、窗口标识 | T11 | `DONE` | Kristian-ssage / Codex | [e6c2927](https://github.com/yangrenjie728/rift-redpacket-helper/commit/e6c2927308965afcfffdc21c82d9f3ed8668584c) · 2026-12-19 00:35 | [分路识别](../src/scoring/roles.ts)、[双方分路复核](../src/ui/components/RolePicker.tsx)、[本局确认校验](../src/ui/runtime/role-review.ts)。重算与结算分开，保留原公审线、锁单和五排校验。 |
 
 ---
 
