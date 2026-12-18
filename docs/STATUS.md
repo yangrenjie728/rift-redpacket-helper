@@ -19,6 +19,11 @@
 
 ## 交接日志（按时间倒序，最新写在最上面）
 
+### [2026-12-19 01:52] Kristian-ssage / Codex — T13 已认领
+
+- 在 `feat/T13-death-review` 处理高频阵亡与输出辅助加分偏高，保留 70 分公审线和已有五排、免死及 AI 复核限制。T07 校准工具不改。
+- 共享契约预告。为让明细、战报和人工复核能解释自动评分，拟给 `PlayerScore` 增加可选的阵亡频率及自动分限制说明。旧数据兼容，不改采集快照。
+
 ### [2026-12-19 00:35] Kristian-ssage / Codex — T12 正式分路复核与上中错位修复
 
 - [e6c2927](https://github.com/yangrenjie728/rift-redpacket-helper/commit/e6c2927308965afcfffdc21c82d9f3ed8668584c) 在 `src/scoring/roles.ts` 用已有赛后时间轴第 2 至 10 分钟的有效位置、野怪和补刀数据检查历史标签。评分、辅助保护与复盘共用分路结果。明确的客户端位置优先，房主可手动更正。两队位置冲突时通过 `VerdictCard.roleConflict` 隐藏估分，`ScoredMatch.roleNotice` 说明分路来源。
