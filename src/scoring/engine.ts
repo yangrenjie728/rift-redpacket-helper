@@ -6,6 +6,7 @@ import {
 import { ARCHETYPE_LABELS, championName, findArchetype } from './archetypes';
 import { deathCost, deathRisk, gainAllowance } from './death-risk';
 import { scoreMatchV1 } from './engine-v1';
+import { laneEvidence, questAdjustment, questPair, type QuestEdits } from './laning';
 import { buildMetrics, clamp, teamContext, type Bounds, type Metric } from './metrics';
 import { resolveMatchRoles, type RoleAssignments } from './roles';
 import { prepareProtection, protectionTotal, withProtection, type ProtectionEdits } from './protection';
@@ -25,6 +26,7 @@ export interface ScoringOptions extends TimelineAnalysisOptions {
   roleOverrides?: Partial<Record<string, Role>>;
   reviews?: ReadonlyMap<string, PlayAdjustment>;
   protection?: ProtectionEdits;
+  quests?: QuestEdits;
 }
 
 // Reviews are supplied by the host UI only. Snapshot fields are never trusted.
@@ -52,6 +54,7 @@ interface Assessment {
 
 interface RatedPlayer {
   assessment: Assessment;
+  roleQuest?: PlayerScore['roleQuest'];
   raw: Range;
   absolute: Range;
   coverage: number;
@@ -60,6 +63,7 @@ interface RatedPlayer {
 
 function evaluatePlayer(
   item: Assessment, opponent: Assessment | undefined, options: ScoringOptions, omissions: ReadonlySet<CalibrationMetric>,
+  roleQuest?: PlayerScore['roleQuest'],
 ): RatedPlayer {
   const calibration = item.role ? options.roleCalibration?.[item.role] : undefined;
   const raw: Range = [0, 0, 0];
@@ -141,7 +145,17 @@ function evaluatePlayer(
       enemyValue: null, unit: '次/10 分钟', evidence: 'absolute',
     });
   }
-  return { assessment: item, raw: calibrated, absolute: personal,
+  if (roleQuest) {
+    const delta = questAdjustment(roleQuest);
+    const before = calibrated[1];
+    for (const i of [0, 1, 2] as const) calibrated[i] = clamp(calibrated[i] + delta);
+    dimensions.push({
+      key: 'roleQuest', label: '分线任务', weight: 0, absolute: null, laneAdvantage: delta,
+      contribution: calibrated[1] - before, ourValue: Math.floor(roleQuest.ownMs / 1000),
+      enemyValue: Math.floor(roleQuest.enemyMs / 1000), unit: '秒', evidence: 'paired',
+    });
+  }
+  return { assessment: item, roleQuest, raw: calibrated, absolute: personal,
     coverage: clamp(coverage / Math.max(availableWeight, 1e-8), 0, 1), dimensions };
 }
 
@@ -450,10 +464,16 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
     new Set(match.players.map((p) => p.playerId)).size !== 10 ||
     new Set(match.players.map((p) => p.participantId)).size !== 10 ||
     [...ours, ...theirs].some((p) => !p.role);
-  const rate = (own: Assessment[], rivals: Assessment[]) => own.map((item) => evaluatePlayer(
-    item, item.role ? rivals.find((p) => p.role === item.role) : undefined, options, omissions,
-  ));
-  const rated = rate(ours, theirs);
+  const comparable = knownTeams && !roleConflict && match.mapId === 11 &&
+    match.players.every(p => p.participantIdKnown !== false && p.participantId > 0);
+  const rated = ours.map(item => {
+    const opponent = item.role ? theirs.find(p => p.role === item.role) : undefined;
+    const pair = comparable && item.role && opponent
+      ? questPair(match, item.player, opponent.player, item.role, options.quests) : undefined;
+    const lane = comparable && item.role && opponent
+      ? laneEvidence(match, roles, item.player, opponent.player, item.role) : undefined;
+    return { ...evaluatePlayer(item, opponent, options, omissions, pair), lane };
+  });
   const won = match.ourTeamId === match.winningTeamId;
   const trace = rated.map(() => ({ factor: 0, team: 0 }));
   const values = roundTeam(normalized(rated.map(p => point(p, 1)), won, trace));
@@ -488,6 +508,8 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
       role: assessment.role ?? 'MIDDLE', roleKnown: assessment.role !== undefined,
       archetype: assessment.archetype ? ARCHETYPE_LABELS[assessment.archetype] : undefined,
       ...(assessment.risk && { deathRisk: assessment.risk }),
+      ...(p.roleQuest && { roleQuest: p.roleQuest }),
+      ...(p.lane && { laneEvidence: p.lane }),
       ...(review && { review }),
       ...((reviewed || total !== null || display.allyHealing != null || display.allyShielding != null) && {
         protection: { healing: display.allyHealing, shielding: display.allyShielding, total, reviewed },

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { MatchSnapshot } from '../../shared';
 import { createMatchExport, saveMatchExport } from '../runtime/match-files';
 import { CopyText } from './CopyText';
@@ -32,27 +32,6 @@ export function DropArea({ className, onFiles, children }: {
       setDragging(false);
       onFiles(Array.from(event.dataTransfer.files));
     }}>{children}</div>;
-}
-
-export function MatchDrawer({ open, onClose, children }: {
-  open: boolean; onClose: () => void; children: ReactNode;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (open && !dialog.current?.open) dialog.current?.showModal();
-    if (!open && dialog.current?.open) dialog.current?.close();
-  }, [open]);
-
-  return <dialog ref={dialog} className="drawer" aria-labelledby="drawer-heading"
-    onCancel={(event) => { event.preventDefault(); onClose(); }}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="drawer-inner">
-      <header className="spread"><h2 id="drawer-heading">往局与历史战绩</h2>
-        <button className="btn icon quiet" aria-label="关闭往局" onClick={onClose}>×</button>
-      </header>
-      {children}
-    </div>
-  </dialog>;
 }
 
 export function RoundActions({ text, wechat, preview, snapshot, desktop }: {

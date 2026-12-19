@@ -1,4 +1,4 @@
-import type { Role } from './match';
+import type { Role, RoleQuest } from './match';
 
 export interface MatchPlayerRef {
   playerId: string;
@@ -30,8 +30,27 @@ export interface PlayAdjustment {
   reason: string;
 }
 
+export interface LaneDifference {
+  gold?: number;
+  xp?: number;
+  cs?: number;
+}
+
+export interface LaneEvidence {
+  frames: (LaneDifference & { timestampMs: number; carry?: LaneDifference })[];
+  deaths: { timestampMs: number; enemyAbilitySources?: number; nearbyEnemyDeath?: boolean }[];
+}
+
 export interface PlayerScore extends MatchPlayerRef {
   review?: PlayAdjustment;
+  laneEvidence?: LaneEvidence;
+  /** Comparable quest times used for this score, after any host correction. */
+  roleQuest?: {
+    ownMs: number;
+    enemyMs: number;
+    ownSource: RoleQuest['source'] | 'review';
+    enemySource: RoleQuest['source'] | 'review';
+  };
   /** Extra V2 adjustment only. The rate uses at least 20 minutes of exposure. */
   deathRisk?: {
     rate: number;

@@ -1,4 +1,4 @@
-import { ROLE_SOURCES, type MatchSnapshot, type PlayerStats, type TimelineData } from '../shared';
+import { ROLES, ROLE_SOURCES, validQuestTime, type MatchSnapshot, type PlayerStats, type TimelineData } from '../shared';
 import { isDemonstrationSnapshot } from './filter';
 
 const STAT_KEYS = [
@@ -33,8 +33,10 @@ function exportTimeline(timeline: TimelineData | null): TimelineData | null {
   return {
     frames: timeline.frames.map(({ timestampMs, participants }) => ({
       timestampMs,
-      participants: participants.map(({ participantId, position, totalGold, experience, alive }) => ({
+      participants: participants.map(({ participantId, position, totalGold, experience, alive, minionsKilled, jungleMinionsKilled }) => ({
         participantId, position: point(position), totalGold, experience, alive,
+        ...(Number.isSafeInteger(minionsKilled) && { minionsKilled }),
+        ...(Number.isSafeInteger(jungleMinionsKilled) && { jungleMinionsKilled }),
       })),
     })),
     events: timeline.events.map((event) => {
@@ -42,6 +44,7 @@ function exportTimeline(timeline: TimelineData | null): TimelineData | null {
       switch (type) {
         case 'championKill': return {
           type, timestampMs, victimId: event.victimId, killerId: event.killerId, killerIdKnown: event.killerIdKnown,
+          ...(Number.isSafeInteger(event.enemyAbilitySources) && { enemyAbilitySources: event.enemyAbilitySources }),
           assistingParticipantIds: event.assistingParticipantIds, position: point(event.position),
         };
         case 'epicMonsterKill': return {
@@ -75,10 +78,14 @@ export function anonymizeMatchSnapshot(snapshot: MatchSnapshot): MatchSnapshot {
   const verified = !demo && !snapshot.anonymized && premadeVerified === true &&
     (snapshot.origin === 'live-lobby' || snapshot.origin === 'lcu-history');
   const players = [...snapshot.players].sort((a, b) => a.participantId - b.participantId)
-    .map(({ playerId, participantId, participantIdKnown, teamId, role, roleSource, champion, afk, stats }) => {
+    .map(({ playerId, participantId, participantIdKnown, teamId, role, roleSource, champion, afk, stats, roleQuest }) => {
       const id = anonymousId(playerId);
       return {
         playerId: id, displayName: `玩家 ${ids.size}`, participantId, participantIdKnown, teamId, role, roleSource: roleSource && ROLE_SOURCES.includes(roleSource) ? roleSource : undefined, champion, afk,
+        ...(roleQuest && ROLES.includes(roleQuest.role) && ['item', 'panel', 'timeline'].includes(roleQuest.source) &&
+          validQuestTime(roleQuest.timestampMs, durationMs) && {
+            roleQuest: { role: roleQuest.role, timestampMs: roleQuest.timestampMs, source: roleQuest.source },
+          }),
         stats: {
           ...Object.fromEntries(STAT_KEYS.filter((key) => stats[key] !== undefined).map((key) => [key, stats[key]])),
           challenges: exportChallenges(stats.challenges),

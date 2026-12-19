@@ -1,7 +1,9 @@
 import { deathRiskNote, explainScore, metricReading, signed, type ScoreItem } from '../../scoring/explain';
+import { laneSummary } from '../../scoring/laning';
 import { championLabel, playerDisplayName, type PlayerScore } from '../../shared';
 import { ROLE_LABELS } from '../mock/adapter';
 import { CopyText } from './CopyText';
+import { LaneFacts } from './LaneReview';
 
 type Explanation = NonNullable<ReturnType<typeof explainScore>>;
 
@@ -11,6 +13,7 @@ export function tone(n: number) {
 
 function evidence(item: ScoreItem) {
   if (item.key === 'excessDeaths') return '额外扣分';
+  if (item.key === 'roleQuest') return '同位置时间差';
   const bases = new Set(item.dimensions.map(d => d.evidence));
   if (bases.has('structural')) return '本场未提供';
   if (bases.has('missing')) return item.counted ? '仅按已知下限' : '己方缺项';
@@ -50,6 +53,7 @@ function breakdownText(player: PlayerScore, e: Explanation, context: string) {
       (player.champion ? ' · ' + championLabel(player.champion) : ''),
     formula(e, player).map(([name, n]) => name + ' ' + n).join('  '),
     ...(player.deathRisk ? [deathRiskNote(player)] : []),
+    ...laneSummary(player),
     ...e.items.filter(i => i.counted && i.tenths !== 0).map(i =>
       i.label + ' ' + signed(i.tenths) + '　' + metricReading(i) +
       (i.dimensions[0]?.referenceValue != null ? ' / 基准 ' + metricReading(i, 'reference') : '') +
@@ -73,10 +77,12 @@ export function ScoreDetails({ player, explanation: e, context }: {
     {player.deathRisk && <p className="banner amber">{deathRiskNote(player)}</p>}
     <p className="fine-print">每项先看分路基准，有可比数据时再看对手。同项已合并英雄专长。{e.team < 0
       ? '队友整体发挥较强，队内换算拉低了分数。' : e.team > 0 ? '队友整体发挥较弱，队内换算抬高了分数。' : '本局队内换算对你没有影响。'}</p>
+    <LaneFacts score={player} />
     <div className="metric-table">
       <div className="metric-line metric-header"><span>项目 / 权重</span><span>本局数据</span><span>个人 / 对位修正</span><span>计分</span></div>
       {e.items.filter(i => i.counted).map(item => <div className="metric-line" key={item.key}>
         <div><strong>{item.label}</strong><small>{item.key === 'excessDeaths' ? '递进扣分'
+          : item.key === 'roleQuest' ? '对位修正'
           : Number((item.weight * 100).toFixed(1)) + '%' + (item.dimensions.some(d => d.key.endsWith('-specialty')) ? ' · 专长' : '')}</small></div>
         <div className="metric-data"><span>{metricReading(item)}</span>
           <small>{[item.dimensions[0]?.referenceValue != null ? '基准 ' + metricReading(item, 'reference') : '',
@@ -92,7 +98,8 @@ export function ScoreDetails({ player, explanation: e, context }: {
     </div>
     {missing.length > 0 && <p className="fine-print">缺少数据，未计加扣分　{missing.map(i => i.label).join('、')}</p>}
     <details className="method"><summary>分路基准和队内换算怎么算？</summary>
-      <p>能对位的项目中，个人表现占 72%，对位差距占 28%。即使领先对手，低于分路基准仍可能扣分。存活项看阵亡频率，越低越好。对位缺项时对位部分记 0。</p>
+      <p>常规对位项目中，个人表现占 72%，对位差距占 28%。即使领先对手，低于分路基准仍可能扣分。存活项看阵亡频率，越低越好。对位缺项时对位部分记 0。</p>
+      {player.roleQuest && <p>分线任务单独比较同位置完成时间。前 30 秒不计分，之后按差距逐渐加减，差 3 分 30 秒到顶，单项最多约 4 分。</p>}
       {player.deathRisk && <p>频繁阵亡会额外扣分，并逐步限制从队内比较中获得的加分。单次阵亡的原因需要人工核对，房主可在 AI 判分中补充有效牺牲。</p>}
       {primary.length > 0 && <p>{primary.join('')}</p>}
       <p>自动评分从 100 分起步，逐一比较你与其他队友的综合表现，保证自动分均值为 100。队友一侧的影响单列为「队内换算」。各项保留一位小数，尾差分摊到各项。房主采纳的 AI 复核分在换算后单独加减，每人最多 ±15 分，不影响队友得分。</p>

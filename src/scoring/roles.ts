@@ -6,7 +6,7 @@ type Lane = 'TOP' | 'MIDDLE' | 'BOTTOM';
 
 // Restrict observations to the centre of a lane. Ignore bases, river crossings
 // away from the lanes and most of the jungle. One roam is never a lane change.
-function laneAt({ x, y }: MapPosition): Lane | undefined {
+export function laneAt({ x, y }: MapPosition): Lane | undefined {
   if (!(x >= 0 && y >= 0 && x <= 15_000 && y <= 15_000)) return;
   if ((x <= 4_000 && y >= 9_000) || (x <= 6_200 && y >= 12_400)) return 'TOP';
   if ((y <= 4_000 && x >= 9_000) || (y <= 6_200 && x >= 12_400)) return 'BOTTOM';

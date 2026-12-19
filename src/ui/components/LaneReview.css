@@ -1,0 +1,16 @@
+.quest-panel, .lane-facts { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; font-size: 14px; }
+.quest-panel .spread { flex-wrap: wrap; gap: 8px; }
+.quest-panel .fine-print { font-weight: 400; }
+.quest-panel small, .lane-facts small { color: var(--muted); line-height: 1.55; font-size: 12px; }
+.quest-panel .lane-alert { color: var(--gold-ink); background: var(--gold-soft); padding: 9px 12px; text-align: left; border-radius: 9px; border: none; }
+.quest-roles, .quest-pair { display: grid; gap: 6px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.quest-roles button { border: 1px solid transparent; border-radius: 9px; background: var(--surface); color: var(--text); padding: 7px 0; }
+.quest-roles button[aria-pressed=true] { background: var(--gold-soft); border-color: var(--gold); color: var(--gold-ink); font-weight: bold; }
+.quest-roles small { display: block; font-size: 11px; }
+.quest-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.quest-pair div { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; background: var(--surface); padding: 10px; border-radius: 10px; }
+.quest-pair b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quest-pair strong { font-size: 22px; }
+.quest-pair input { width: 100%; min-width: 0; padding: 6px; font-variant-numeric: tabular-nums; }
+.lane-facts { font-size: 13px; gap: 5px; padding: 12px; background: var(--surface); border-radius: 10px; font-variant-numeric: tabular-nums; }
+.lane-facts span { line-height: 1.55; }

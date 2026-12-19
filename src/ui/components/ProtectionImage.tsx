@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useCanvasMask } from './useCanvasMask';
 import { invoke } from '@tauri-apps/api/core';
 import type { MatchPlayer } from '../../shared';
 import { readSuggestions, type Suggestion } from '../runtime/protection-input';
@@ -13,20 +14,18 @@ interface Props {
 // Never read the system clipboard automatically or put screenshots into the match record.
 export function ProtectionImage({ players, names, onFill, onActive }: Props) {
   const file = useRef<HTMLInputElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const start = useRef<[number, number] | null>(null);
-  const [rect, setRect] = useState<number[]>();
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rows, setRows] = useState<Suggestion[]>([]);
   const [error, setError] = useState('');
   const ticket = useRef(0);
+  const mask = useCanvasMask('截图预览，可拖动遮挡个人信息', busy, () => setRows([]));
+  const { canvas } = mask;
 
   function clear() {
     ticket.current++;
-    start.current = null;
+    mask.cancel();
     if (canvas.current) canvas.current.width = 1;
-    setRect(undefined);
     setError('');
     setRows([]);
     setReady(false);
@@ -64,35 +63,14 @@ export function ProtectionImage({ players, names, onFill, onActive }: Props) {
   useEffect(() => {
     function paste(e: ClipboardEvent) {
       const image = Array.from(e.clipboardData?.files ?? []).find(f => f.type.startsWith('image/'));
-      if (image && !busy) { e.preventDefault(); void preview(image); }
+      if (image && !busy && canvas.current && !canvas.current.closest('.round-view[hidden]')) { e.preventDefault(); void preview(image); }
     }
     window.addEventListener('paste', paste);
     return () => window.removeEventListener('paste', paste);
   });
 
-  function point(event: PointerEvent<HTMLCanvasElement>): [number, number] {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const unit = (v: number) => Math.max(0, Math.min(1, v));
-    return [unit((event.clientX - bounds.left) / bounds.width), unit((event.clientY - bounds.top) / bounds.height)];
-  }
-  function mask(event: PointerEvent<HTMLCanvasElement>, finish: boolean) {
-    if (!start.current || busy) return;
-    const [x, y] = point(event);
-    const [u, v] = start.current;
-    const left = Math.min(x, u), top = Math.min(y, v), width = Math.abs(x - u), height = Math.abs(y - v);
-    if (!finish) { setRect([left, top, width, height]); return; }
-    const target = event.currentTarget;
-    const ctx = target.getContext('2d')!;
-    ctx.fillStyle = '#151515';
-    ctx.fillRect(Math.floor(left * target.width), Math.floor(top * target.height),
-      Math.ceil(width * target.width) + 1, Math.ceil(height * target.height) + 1);
-    start.current = null;
-    setRect(undefined);
-    setRows([]);
-  }
-
   async function read() {
-    if (!canvas.current || !ready || busy || start.current) return;
+    if (!canvas.current || !ready || busy || mask.start.current) return;
     const pngBase64 = canvas.current.toDataURL('image/png').split(',')[1];
     if (!pngBase64 || pngBase64.length > 8 * 1024 * 1024) {
       setError('请裁剪到战绩表格后重新粘贴，发送的 PNG 不能超过 6 MB。');
@@ -128,15 +106,7 @@ export function ProtectionImage({ players, names, onFill, onActive }: Props) {
         : <span className="fine-print">或 Ctrl + V 粘贴，保留列名、英雄和数字</span>}
     </div>
     <div className="protection-preview" hidden={!ready}>
-      <canvas aria-label="截图预览，可拖动遮挡个人信息" ref={canvas}
-        onPointerDown={e => {
-          if (busy || !e.isPrimary) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          start.current = point(e);
-        }} onPointerMove={e => mask(e, false)} onPointerUp={e => mask(e, true)}
-        onPointerCancel={() => { start.current = null; setRect(undefined); }} />
-      {rect && <i style={{ left: rect[0]! * 100 + '%', top: rect[1]! * 100 + '%',
-        width: rect[2]! * 100 + '%', height: rect[3]! * 100 + '%' }} />}
+      {mask.preview}
     </div>
     {ready && <>
       <p className="fine-print">请在预览上拖框遮住昵称、账号和聊天。点击下方按钮才会把预览图发送给已登录的 Codex。遮错可重新粘贴。</p>

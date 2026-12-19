@@ -10,6 +10,8 @@ import { chooseRole, completeLineup, rolesChanged } from './role-review';
 import { NightBill, parseReceiptDraft, receiptDraftState } from '../components/NightBill';
 import { createSyntheticPanelSnapshot } from '../../../fixtures/panel-only-sample';
 import { createMatchExport, mergeReplayFiles, parseReplayFile, readReplayFiles } from './match-files';
+import { clearLocalHistory, readLocalHistory, rememberLocalMatch, setHistoryEnabled } from './local-history';
+import { historyEntries } from '../components/History';
 import sample from '../../shared/mock-match.json';
 import { scoringExample } from '../mock/example';
 import { explainScore } from '../../scoring/explain';
@@ -45,6 +47,45 @@ function roleFixture() {
   const params = { snapshot, config: AppConfigSchema.parse({}), consecutiveLossesBefore: 0, nowMs: 0 };
   return { snapshot, roles, params };
 }
+
+test('本机往局仅保存最近十局脱敏试算，清除不动配置，重启不能据此记账', () => {
+  const data = new Map<string,string>([['settings', 'keep']]);
+  const storage = {
+    setItem(key: string, value: string) { data.set(key, value); },
+    getItem(key: string) { return data.get(key) ?? null; },
+    removeItem(key: string) { data.delete(key); },
+  };
+  const { snapshot, params } = roleFixture();
+  snapshot.players[0]!.displayName = 'never-save-name';
+  snapshot.players[2]!.champion = 'never-save-identity';
+  snapshot.matchId = 'never-save-game-id';
+  const before = Date.parse(snapshot.endedAt);
+  for (let i = 0; i < 12; ++i) {
+    snapshot.endedAt = new Date(before + i * 3600_000).toISOString();
+    assert.equal(rememberLocalMatch(snapshot, storage), true);
+  }
+  assert.ok(rememberLocalMatch(snapshot, storage));
+  assert.doesNotMatch(JSON.stringify([...data.values()]), /never-save|synthetic-|localVerifiedCapture|panelOnlyTrusted/);
+  const list = readLocalHistory(storage);
+  assert.equal(list.length, 10);
+  const [latest] = historyEntries([], list);
+  assert.equal(latest!.ended, Date.parse(snapshot.endedAt));
+  const stored = latest!.snapshot!;
+  assert.equal(stored.origin, 'json-import');
+  assert.equal(stored.anonymized, true);
+  assert.equal(stored.premadeVerified, false);
+  assert.equal(processMatchSnapshot({ ...params, snapshot: stored }).ok, false);
+  assert.equal(processMatchSnapshot({ ...params, snapshot: stored, mode: 'replay' }).ok, true);
+  assert.equal(rememberLocalMatch(stored, storage), false);
+  assert.ok(setHistoryEnabled(false, storage));
+  assert.equal(rememberLocalMatch(snapshot, storage), false);
+  assert.ok(clearLocalHistory(storage));
+  assert.deepEqual(readLocalHistory(storage), []);
+  assert.equal(data.get('settings'), 'keep');
+  assert.ok(setHistoryEnabled(true, storage));
+  assert.equal(rememberLocalMatch(snapshot, { ...storage, setItem() { throw Error('quota'); } }), false);
+  assert.deepEqual(readLocalHistory({ ...storage, getItem() { return 'malformed'; } }), []);
+});
 
 test('正式复核只在同队互换，未分配选手接手位置后仍需补齐双方，恢复原位不重置调整', () => {
   const { snapshot, roles } = roleFixture();

@@ -60,7 +60,7 @@ export function RolePicker({ notice, clearReviews, onApply, onCancel, ...fields 
     </div>
     <p className="fine-print">{notice && notice + '。'}选择已占用的位置，两位队友会自动互换。</p>
     <RoleFields {...fields} />
-    {clearReviews && <p className="banner amber">分路改变后需要重新判分，已采纳的 AI 调整会清除。治疗和护盾补录保留。</p>}
+    {clearReviews && <p className="banner amber">更换分路后，已采纳的 AI 调整会清除，分线任务时间需要重新核对。治疗和护盾补录保留。</p>}
     <div className="actions">
       <button type="button" className="btn primary" disabled={fields.disabled || !complete} onClick={onApply}>
         确认分路并重算

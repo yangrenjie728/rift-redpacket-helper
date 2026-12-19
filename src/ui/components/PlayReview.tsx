@@ -4,6 +4,9 @@ import { championName } from '../../scoring/archetypes';
 import { championLabel, distinguishPlayer, type MatchSnapshot, type PlayAdjustment, type PlayerScore, type ScoredMatch } from '../../shared';
 import { ROLE_LABELS, scoreBand } from '../mock/adapter';
 import { buildPlayContext, parseJudgment, reviewTimeline } from '../runtime/play-context';
+import { encodeEvidence } from '../runtime/replay-evidence';
+import { ReplayClip, type Evidence } from './ReplayClip';
+import { LaneFacts } from './LaneReview';
 import './PlayReview.css';
 
 interface Props {
@@ -11,6 +14,7 @@ interface Props {
   scored: ScoredMatch;
   onChange: (playerId: string, adjustment: PlayAdjustment | null) => void;
   disabled?: boolean;
+  active: boolean;
   onHold?: (waiting: boolean) => void;
 }
 
@@ -27,12 +31,15 @@ const nativeMessages = new Set([
   '无法启动 Codex，请检查安装与权限。',
   '已有一条复盘正在判分，请稍候。',
   'AI 判分超时，请检查网络后重试。',
+  '请使用不超过 6 MB、宽高各不超过 3200 像素的 PNG 截图。',
 ]);
 
-export function PlayReview({ snapshot, scored, onChange, disabled, onHold }: Props) {
-  const [selected, setSelected] = useState(() =>
-    (scored.scores.find(s => s.deathRisk?.limited) ?? scored.scores[0])?.playerId);
-  const score = scored.scores.find(s => s.playerId === selected) ?? scored.scores[0];
+export function PlayReview({ snapshot, scored, onChange, disabled, active, onHold, selected, onSelect }: Props & {
+  selected?: string;
+  onSelect: (playerId: string) => void;
+}) {
+  const score = scored.scores.find(s => s.playerId === selected) ??
+    scored.scores.find(s => s.deathRisk?.limited) ?? scored.scores[0];
   if (!score) return null;
 
   return <section className="card play-review" aria-label="AI 判分">
@@ -40,7 +47,7 @@ export function PlayReview({ snapshot, scored, onChange, disabled, onHold }: Pro
       <h2>AI 判分</h2>
       <span className="fine-print">每人最多 ±15 分 · 房主确认后生效</span>
     </div>
-    <select aria-label="选择复盘队友" value={score.playerId} onChange={e => setSelected(e.target.value)}>
+    <select aria-label="选择复盘队友" value={score.playerId} onChange={e => onSelect(e.target.value)}>
       {scored.scores.map(s => {
         const hero = snapshot.players.find(p => p.playerId === s.playerId)?.champion;
         return <option key={s.playerId} value={s.playerId}>
@@ -50,12 +57,15 @@ export function PlayReview({ snapshot, scored, onChange, disabled, onHold }: Pro
       })}
     </select>
     <ReviewEditor key={JSON.stringify([snapshot.matchId, score.playerId, score.role, score.normalizedScore, score.review, disabled])}
-      snapshot={snapshot} score={score} onChange={onChange} disabled={disabled} onHold={onHold} />
+      snapshot={snapshot} score={score} onChange={onChange} disabled={disabled} active={active} onHold={onHold} />
   </section>;
 }
 
-function ReviewEditor({ snapshot, score, onChange, disabled, onHold }: Omit<Props, 'scored'> & { score: PlayerScore }) {
+function ReviewEditor({ snapshot, score, onChange, disabled, active, onHold }: Omit<Props, 'scored'> & { score: PlayerScore }) {
   const [note, setNote] = useState('');
+  const [evidence, setEvidence] = useState<Evidence>({ frames: [], approved: false });
+  const hasFrames = evidence.frames.length > 0;
+  const canSend = hasFrames ? evidence.approved : !!note.trim();
   const [pending, setPending] = useState(false);
   const [answer, setAnswer] = useState<ReturnType<typeof parseJudgment> | null>(null);
   const [error, setError] = useState('');
@@ -81,19 +91,22 @@ function ReviewEditor({ snapshot, score, onChange, disabled, onHold }: Omit<Prop
   }
 
   async function judge() {
-    if (disabled || pending || !note.trim()) return;
+    if (disabled || pending || !canSend || !active) return;
     reset();
     const ticket = request.current;
-    let context;
+    let context, image;
     try {
-      context = buildPlayContext(snapshot, score, note);
+      context = buildPlayContext(snapshot, score, note.trim() || '请依据附图核对所选英雄的操作和结果，画面不足请提出具体补充要求。');
+      if (hasFrames) image = encodeEvidence(evidence.frames, snapshot.durationMs, evidence.approved);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '请检查复盘内容。');
+      setError(e instanceof Error && !(e instanceof DOMException) ? e.message : '请检查复盘内容。');
       return;
     }
     setPending(true);
     try {
-      const result = await invoke('judge_play', { context: JSON.stringify(context) });
+      const result = await invoke('judge_play', {
+        context: JSON.stringify({ ...context, frameTimesMs: image?.frameTimesMs }), pngBase64: image?.pngBase64 ?? null,
+      });
       if (ticket === request.current) setAnswer(parseJudgment(result));
     } catch (e) {
       if (ticket === request.current) {
@@ -127,6 +140,7 @@ function ReviewEditor({ snapshot, score, onChange, disabled, onHold }: Omit<Prop
       <p>{score.review.reason}</p>
       <span className="fine-print">再次采纳会替换本次调整，分数不叠加。</span>
     </div>}
+    <LaneFacts score={score} />
     {timeline.events.length ? <div className="play-evidence">
       <span className="fine-print">时间线记录 · 击杀 / 阵亡 / 助攻{timeline.partial && '（仅部分记录）'}</span>
       <div className="play-stages">
@@ -136,8 +150,10 @@ function ReviewEditor({ snapshot, score, onChange, disabled, onHold }: Omit<Prop
         <summary>查看参战与资源时间点</summary>
         <ul>{timeline.events.map((event, i) => <li key={i}>{event}</li>)}</ul>
       </details>
-    </div> : <div className="fine-print">没有可核对的时间线，仅参考本局面板和你的描述。</div>}
+    </div> : <div className="fine-print">没有可核对的参战时间线。赛后可用录像或文字补充具体行为和结果。</div>}
     {disabled ? <div className="fine-print">游戏进行中，暂时无法判分。</div> : <>
+      <ReplayClip score={score} durationMs={snapshot.durationMs} active={active} busy={pending}
+        value={evidence} onChange={next => { reset(); setEvidence(next); }} />
       <label className="play-note">
         <span className="spread"><b>补充关键表现</b><span className="fine-print">{note.length}/500</span></span>
         <textarea rows={3} maxLength={500} value={note} onChange={e => { reset(); setNote(e.target.value); }}
@@ -145,9 +161,9 @@ function ReviewEditor({ snapshot, score, onChange, disabled, onHold }: Omit<Prop
             : '例如，18 分钟大招击飞三人，掩护 AD 撤退。31 分钟独自追击阵亡，随后对方拿到大龙。'} />
       </label>
       <div className="spread play-submit">
-        <span className="fine-print">点击后将通过已登录的 Codex 发送该队友的脱敏战绩、已核对的保护数据、时间线摘要和补充内容。请用英雄名，勿填真实姓名、账号或密钥。</span>
-        <button type="button" className="btn primary" disabled={!note.trim() || pending} onClick={judge}>
-          {pending ? '判分中…' : '请 AI 判分'}
+        <span className="fine-print">发送给已登录的 Codex 的内容包括该队友的脱敏战绩、对线和时间轴摘要、保护数据、补充文字{hasFrames && '及所选 ' + evidence.frames.length + ' 帧画面'}。请用英雄名，勿填姓名、账号或密钥。</span>
+        <button type="button" className="btn primary" disabled={!canSend || pending} onClick={judge}>
+          {pending ? '判分中…' : hasFrames ? '发送选中帧，请 AI 判分' : '请 AI 判分'}
         </button>
       </div>
       {error && <div className="deduction" role="alert">{error}</div>}

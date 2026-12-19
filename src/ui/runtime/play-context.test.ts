@@ -3,6 +3,34 @@ import { test } from 'node:test';
 import sample from '../../shared/mock-match.json';
 import type { MatchSnapshot, PlayerScore } from '../../shared';
 import { buildPlayContext, parseJudgment, reviewTimeline } from './play-context';
+import { encodeEvidence, frameClock, frameTimes, gameTime, videoIssue, type ClipFrame } from './replay-evidence';
+
+test('回放只接受本地视频。ROFL 提示在客户端播放，时钟对齐后不越界', () => {
+  const clip = { name: 'fixture.webm', type: 'video/webm', size: 3000 };
+  assert.equal(videoIssue(clip), undefined);
+  assert.equal(videoIssue({ ...clip, name: 'fixture.MP4', type: 'video/mp4' }), undefined);
+  assert.match(videoIssue({ ...clip, name: 'fixture.ROFL' })!, /客户端/);
+  assert.ok(videoIssue({ ...clip, name: 'fixture.html' }));
+  assert.ok(videoIssue({ ...clip, type: 'text/html' }));
+  assert.ok(videoIssue({ ...clip, size: 0 }));
+  assert.ok(videoIssue({ ...clip, size: 3 * 1024 ** 3 }));
+  assert.equal(gameTime('00:00', 0, 400_000), 0);
+  assert.equal(gameTime('05:25', 1.256, 400_000), 326_256);
+  assert.equal(frameClock(326_256), '05:26.2');
+  assert.equal(gameTime('05:25', 75.001, 400_000), undefined);
+  assert.equal(gameTime('', 1, 400_000), undefined);
+  assert.equal(gameTime('6:60', 1, 400_000), undefined);
+  assert.equal(gameTime('6:01', -1, 400_000), undefined);
+});
+
+test('录像判分需明确确认，限制四帧，拒绝越界、无效或重复时间', () => {
+  const frames = (...values: number[]) => values.map(timestampMs => ({ timestampMs } as ClipFrame));
+  assert.throws(() => encodeEvidence(frames(100), 200, false), /脱敏/);
+  assert.deepEqual(frameTimes(frames(0, 100, 300, 500), 500), [0, 100, 300, 500]);
+  for (const times of [[], [0, 0], [400, 300], [123.4], [501], [NaN], [-1], [0, 10, 20, 30, 40]]) {
+    assert.throws(() => frameTimes(frames(...times), 500));
+  }
+});
 
 function fixture() {
   const snapshot = structuredClone(sample) as MatchSnapshot;

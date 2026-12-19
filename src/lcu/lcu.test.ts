@@ -1015,6 +1015,147 @@ test('R1 P0-5 赛前成功读取空或不足五人的名单即撤销核验，暂
   }
 });
 
+test('首次在选人页接入，组队接口缺失时只回退成员列表，并等待延迟结算面板', async () => {
+  const calls: string[] = [];
+  let reads = 0;
+  const collector = createReadOnlyCollector({
+    nativeLive: true, now: () => 1_759_999_999_000, wait: async () => {},
+    lcu: { async getJson<T>(url: string) {
+      calls.push(url);
+      if (url === '/lol-lobby/v2/lobby') throw Error('not available');
+      if (url === '/lol-lobby/v2/lobby/members') return makeRawMatch().participants!.slice(0, 5) as T;
+      if (url.endsWith('current-summoner')) return { puuid: 'puuid-1' } as T;
+      if (url.endsWith('eog-stats-block')) return { gameId: ++reads === 1 ? 0 : 90001234 } as T;
+      if (url.endsWith('games/90001234')) return makeRawMatch() as T;
+      return makeRawTimeline() as T;
+    } },
+  });
+  await collector.handleGameflowPhase('ChampSelect');
+  await collector.handleGameflowPhase('ChampSelect');
+  assert.equal(collector.getCachedPremade().length, 5);
+  await collector.handleGameflowPhase('GameStart');
+  await collector.handleGameflowPhase('InProgress');
+  assert.deepEqual(calls, ['/lol-lobby/v2/lobby', '/lol-lobby/v2/lobby/members']);
+  const result = await collector.handleGameflowPhase('EndOfGame');
+  assert.equal(reads, 2);
+  assert.equal(result?.status, 'collected');
+  assert.equal(result?.snapshot?.premadeVerified, true);
+  assert.equal(result?.snapshot?.panelOnlyTrusted, true);
+});
+
+test('选人首局详情延迟后仅同一局可用赛前名单补录，新大厅不能覆盖或复用该证明', async () => {
+  let reads = 0, waits = 0, inLobby = false;
+  const collector = createReadOnlyCollector({
+    nativeLive: true, now: () => 1_759_999_999_000, wait: async () => { waits++; },
+    lcu: { async getJson<T>(url: string) {
+      if (url.endsWith('/lobby')) return { members: inLobby ? [] : makeRawMatch().participants!.slice(0, 5) } as T;
+      if (url.endsWith('current-summoner')) return { puuid: 'puuid-1' } as T;
+      if (url.endsWith('eog-stats-block')) return { gameId: 90001234 } as T;
+      if (url.endsWith('games/90001234')) {
+        reads++;
+        if (reads === 1) throw Error('not ready');
+        if (reads === 2) return {} as T;
+        if (reads === 3) return { ...makeRawMatch(), gameId: 80001234 } as T;
+        return makeRawMatch() as T;
+      }
+      if (url.endsWith('games/90001235')) return { ...makeRawMatch(), gameId: 90001235 } as T;
+      return makeRawTimeline() as T;
+    } },
+  });
+  await collector.handleGameflowPhase('ChampSelect');
+  await collector.handleGameflowPhase('InProgress');
+  const error = await collector.handleGameflowPhase('EndOfGame');
+  assert.equal(error?.status, 'error');
+  assert.equal(reads, 3);
+  assert.equal(waits, 2);
+  inLobby = true;
+  await collector.handleGameflowPhase('Lobby');
+  const load = (id: string) => collector.collectHistoricalMatch(id, { ourPuuid: 'puuid-1' });
+  assert.equal((await load('90001235')).snapshot?.premadeVerified, false);
+  const previous = (await load('90001234')).snapshot!;
+  assert.equal(previous.premadeVerified, true);
+  assert.equal(previous.premadeVerifiedAt, 1_759_999_999_000);
+  assert.equal(previous.panelOnlyTrusted, undefined);
+  assert.equal(previous.origin, 'lcu-history');
+});
+
+test('上局面板未更新时等待新编号，详情空响应仅低频重读，连续两局不重不漏', async () => {
+  let ids = 0;
+  const reads: string[] = [];
+  const collector = createReadOnlyCollector({
+    nativeLive: true, now: () => 1_759_999_999_000, wait: async () => {},
+    lcu: { async getJson<T>(url: string) {
+      if (url.endsWith('/lobby')) return { members: makeRawMatch().participants!.slice(0, 5) } as T;
+      if (url.endsWith('current-summoner')) return { puuid: 'puuid-1' } as T;
+      if (url.endsWith('eog-stats-block')) return { gameId: ++ids <= 2 ? 90001234 : 90001235 } as T;
+      if (url.includes('/games/')) {
+        reads.push(url);
+        if (reads.length === 2) return { participants: [] } as T;
+        return { ...makeRawMatch(), gameId: Number(url.split('/').at(-1)) } as T;
+      }
+      return makeRawTimeline() as T;
+    } },
+  });
+  for (const matchId of ['90001234', '90001235']) {
+    await collector.handleGameflowPhase('ChampSelect');
+    await collector.handleGameflowPhase('InProgress');
+    const next = await collector.handleGameflowPhase('EndOfGame');
+    assert.equal(next?.snapshot?.matchId, matchId);
+    assert.equal(next?.status, 'collected');
+    assert.equal(await collector.handleGameflowPhase('EndOfGame'), null);
+  }
+  assert.equal(reads.length, 3);
+});
+
+test('选人五个席位仅部分可读时只向同一组队的成员接口再核实一次', async () => {
+  const team = makeRawMatch().participants!.slice(0, 5);
+  const reads: string[] = [];
+  const collector = createReadOnlyCollector({ lcu: { async getJson<T>(path: string) {
+    reads.push(path);
+    if (path.endsWith('/lobby')) return { members: [{}, ...team.slice(1)] } as T;
+    if (path.endsWith('/lobby/members')) return team as T;
+    throw Error('unexpected request');
+  } } });
+  await collector.handleGameflowPhase('ChampSelect');
+  assert.equal(collector.getCachedPremade().length, 5);
+  assert.deepEqual(reads, ['/lol-lobby/v2/lobby', '/lol-lobby/v2/lobby/members']);
+});
+
+test('选人名单缺失、重复、超员或局中才接入时仍可复盘，不能获得正式五排资格', async () => {
+  for (const ids of [[], [1, 2, 3], [1, 1, 2, 3, 4], [1, 2, 3, 4, 0], [1, 2, 3, 4, 5, 6], null]) {
+    const collector = createSyntheticPanelCollector({ lobby: () => ({
+      members: (ids ?? []).map(n => ({ puuid: n ? 'synthetic-' + n : '0000-0000' })),
+    }) });
+    if (ids) await collector.handleGameflowPhase('ChampSelect');
+    assert.ok(collector.getCachedPremade().length < 5);
+    await collector.handleGameflowPhase('InProgress');
+    const result = await collector.handleGameflowPhase('EndOfGame');
+    assert.equal(result?.eligibility?.reason, 'not_five_stack');
+    assert.equal(result?.snapshot?.premadeVerified, false);
+    assert.equal(!!result?.unverifiedPreview, !ids?.length || ids.length === 5);
+    const params = { snapshot: result!.snapshot!, config: AppConfigSchema.parse({}), consecutiveLossesBefore: 0 };
+    assert.equal(processMatchSnapshot(params).ok, false);
+    assert.ok(processMatchSnapshot({ ...params, mode: 'replay' }).ok);
+  }
+});
+
+test('进入游戏时作废选人名单的延迟响应，不触发后续请求', async () => {
+  const paths: string[] = [];
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  const collector = createReadOnlyCollector({ lcu: { async getJson<T>(url: string) {
+    paths.push(url);
+    await ready;
+    return { members: [] } as T;
+  } } });
+  const pending = collector.handleGameflowPhase('ChampSelect');
+  await collector.handleGameflowPhase('InProgress');
+  release();
+  await pending;
+  assert.deepEqual(paths, ['/lol-lobby/v2/lobby']);
+  assert.deepEqual(collector.getCachedPremade(), []);
+});
+
 test('R1 P1-15 战绩胜负间接身份匹配要求两个方向都唯一', async () => {
   const entry = (gameId: number, identities: [number, string][]) => ({
     gameId, gameCreation: gameId,

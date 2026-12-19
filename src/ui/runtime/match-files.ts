@@ -32,6 +32,7 @@ const assists = z.array(participantId).nullable();
 const killer = participantId.nullable();
 const events = z.discriminatedUnion('type', [
   z.object({ type: z.literal('championKill'), timestampMs: amount, victimId: participantId, killerId: killer,
+    enemyAbilitySources: counter.min(1).max(20).optional(),
     killerIdKnown: flag, assistingParticipantIds: assists, position: coords }),
   z.object({ type: z.literal('multiKill'), timestampMs: amount, participantId, count: counter }),
   z.object({ type: z.literal('epicMonsterKill'), timestampMs: amount,
@@ -49,15 +50,18 @@ const snapshotSchema = z.object({
   players: z.array(z.object({
     playerId: text, displayName: text, participantId: z.number().int(), participantIdKnown: flag, teamId: team,
     role: role.nullable(), roleSource: z.enum(ROLE_SOURCES).optional(), champion: text, afk: z.boolean().nullable(), stats,
+    roleQuest: z.object({ role, source: z.enum(['panel', 'timeline', 'item']), timestampMs: counter.min(180_000) }).optional(),
   }).refine((player) => player.participantId > 0 || (player.participantId < 0 && player.participantIdKnown === false),
     { path: ['participantId'], message: '负数参赛者标识仅用于身份待核的选手' })).min(1).max(10),
   timeline: z.object({
     events: z.array(events),
     frames: z.array(z.object({ timestampMs: amount, participants: z.array(z.object({
       participantId, position: coords, totalGold: observed, experience: observed, alive: z.boolean().nullable(),
+      minionsKilled: counter.max(5000).optional(), jungleMinionsKilled: counter.max(5000).optional(),
     })) })),
   }).nullable(),
-});
+}).refine(match => match.players.every(p => !p.roleQuest || p.roleQuest.timestampMs <= match.durationMs),
+  { message: '分线任务时间超出对局时长' });
 
 export function parseReplayFile(value: unknown): MatchSnapshot {
   return asJsonReplay(snapshotSchema.parse(value));
@@ -66,6 +70,7 @@ export function parseReplayFile(value: unknown): MatchSnapshot {
 export interface ReplayEntry {
   snapshot: MatchSnapshot;
   label: string;
+  local?: boolean;
 }
 
 export async function readReplayFiles(files: readonly Pick<File, 'name' | 'text'>[]) {

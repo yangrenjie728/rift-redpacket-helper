@@ -17,6 +17,7 @@ import type {
 import { isDemonstrationSnapshot, validateFiveStackMatch, type MatchEligibility } from '../../lcu';
 import { scoreMatch } from '../../scoring';
 import type { ProtectionEdits } from '../../scoring/protection';
+import type { QuestEdits } from '../../scoring/laning';
 import { completeLineup, type RoleConfirmation } from './role-review';
 import {
   ARBITRATION_TIMEOUT_MS,
@@ -120,6 +121,7 @@ export function processMatchSnapshot(params: {
   confirmedRoles?: RoleConfirmation;
   reviews?: ReadonlyMap<string, PlayAdjustment>;
   protection?: ProtectionEdits;
+  quests?: QuestEdits;
 }): SnapshotIntakeResult {
   const { snapshot, config, consecutiveLossesBefore, nowMs = Date.now() } = params;
   const replay = params.mode === 'replay';
@@ -162,6 +164,7 @@ export function processMatchSnapshot(params: {
     roleOverrides: replay ? params.roleOverrides : confirmed?.roles,
     reviews: params.reviews,
     protection: params.protection,
+    quests: params.quests,
   });
 
   if (confirmed) scored.roleNotice = '房主已确认双方分路';

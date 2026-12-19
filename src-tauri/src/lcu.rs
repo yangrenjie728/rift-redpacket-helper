@@ -33,6 +33,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const ALLOWED_LCU_GET_PREFIXES: &[&str] = &[
     "/lol-gameflow/v1/gameflow-phase",
     "/lol-lobby/v2/lobby",
+    "/lol-lobby/v2/lobby/members",
     "/lol-summoner/v1/current-summoner",
     "/lol-end-of-game/v1/eog-stats-block",
     "/lol-match-history/v1/games/",
@@ -270,10 +271,7 @@ async fn wait_until_restricted(
     }
 }
 
-async fn request_lcu_json(
-    port: u16, password: &str, path: &str, mut phase_rx: watch::Receiver<u8>,
-    restricted_epoch: &AtomicU64, request_epoch: u64,
-) -> Result<Value, String> {
+fn loopback_get(port: u16, password: &str, path: &str) -> Result<reqwest::RequestBuilder, String> {
     if port == 0 {
         return Err("invalid_lcu_port".to_string());
     }
@@ -292,9 +290,16 @@ async fn request_lcu_json(
         .build()
         .map_err(|_| "lcu_http_client_failed".to_string())?;
 
-    let request = client.get(&url)
+    Ok(client.get(&url)
         .header("Authorization", format!("Basic {auth}"))
-        .header("Accept", "application/json");
+        .header("Accept", "application/json"))
+}
+
+async fn request_lcu_json(
+    port: u16, password: &str, path: &str, mut phase_rx: watch::Receiver<u8>,
+    restricted_epoch: &AtomicU64, request_epoch: u64,
+) -> Result<Value, String> {
+    let request = loopback_get(port, password, path)?;
     let resp = tokio::select! {
         biased;
         _ = wait_until_restricted(&mut phase_rx, restricted_epoch, request_epoch) => {
@@ -368,6 +373,53 @@ impl ServerCertVerifier for LoopbackSelfSignedVerifier {
             SignatureScheme::RSA_PSS_SHA512,
             SignatureScheme::ED25519,
         ]
+    }
+}
+
+// A subscription does not guarantee an initial event. Only this fixed phase
+// lookup is allowed during bootstrap. The IPC gate stays closed throughout.
+async fn initial_phase(creds: &LcuCredentials) -> Option<String> {
+    let phase = loopback_get(creds.port, &creds.password, "/lol-gameflow/v1/gameflow-phase")
+        .ok()?.timeout(Duration::from_secs(3)).send().await.ok()?
+        .error_for_status().ok()?.json::<String>().await.ok()?;
+    (phase_code(&phase) != PHASE_UNKNOWN).then_some(phase)
+}
+
+async fn watch_phases<E>(
+    mut read: impl futures_util::Stream<Item = Result<Message, E>> + Unpin,
+    initial: impl std::future::Future<Output = Option<String>>,
+    state: &LcuWatcherState,
+    mut phase_event: impl FnMut(String),
+    mut lobby_event: impl FnMut(),
+) {
+    // Drop an outstanding phase lookup on the first push, including an unknown
+    // phase. A late ChampSelect response must never reopen access in GameStart.
+    let mut bootstrap = Some(Box::pin(initial));
+    loop {
+        let phase = tokio::select! {
+            biased;
+            frame = read.next() => match frame {
+                Some(Ok(Message::Text(text))) => {
+                    let phase = parse_lcu_gameflow_ws_frame(&text);
+                    if phase.is_none() && state.phase.load(Ordering::Acquire) == PHASE_LOBBY &&
+                        text.contains(LOBBY_WS_EVENT) {
+                        lobby_event();
+                    }
+                    phase
+                }
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                _ => None,
+            },
+            result = async { bootstrap.as_mut().unwrap().await }, if bootstrap.is_some() => {
+                bootstrap = None;
+                result
+            }
+        };
+        if let Some(next) = phase {
+            bootstrap = None;
+            state.set_phase(phase_code(&next));
+            phase_event(next);
+        }
     }
 }
 
@@ -445,26 +497,14 @@ pub async fn lcu_watcher_start(
 
     let handle = tokio::spawn(async move {
         let phase_state = app.state::<LcuWatcherState>();
-        let (mut write, mut read) = ws_stream.split();
+        let (mut write, read) = ws_stream.split();
         let gameflow = format!("[5, \"{GAMEFLOW_WS_EVENT}\"]");
         let lobby = format!("[5, \"{LOBBY_WS_EVENT}\"]");
         if write.send(Message::Text(gameflow)).await.is_ok() && write.send(Message::Text(lobby)).await.is_ok() {
-            // An unknown phase stays closed until the client supplies a phase event.
-            while let Some(item) = read.next().await {
-                match item {
-                    Ok(Message::Text(text)) => {
-                        if let Some(phase) = parse_lcu_gameflow_ws_frame(&text) {
-                            phase_state.set_phase(phase_code(&phase));
-                            let _ = app.emit("lcu-gameflow-phase", phase);
-                        } else if phase_state.phase.load(Ordering::Acquire) == PHASE_LOBBY
-                            && text.contains(LOBBY_WS_EVENT) {
-                            let _ = app.emit("lcu-lobby-changed", ());
-                        }
-                    }
-                    Ok(Message::Close(_)) | Err(_) => break,
-                    _ => {}
-                }
-            }
+            watch_phases(read, initial_phase(&creds), &phase_state,
+                |phase| { let _ = app.emit("lcu-gameflow-phase", phase); },
+                || { let _ = app.emit("lcu-lobby-changed", ()); },
+            ).await;
         }
         phase_state.set_phase(PHASE_UNKNOWN);
         phase_state.port.store(0, Ordering::Release);
@@ -523,6 +563,8 @@ mod tests {
         );
 
         assert!(is_allowed_lcu_get_path("/lol-lobby/v2/lobby"));
+        assert!(is_allowed_lcu_get_path("/lol-lobby/v2/lobby/members"));
+        assert!(!is_allowed_lcu_get_path("/lol-lobby/v2/lobby/members/extra"));
         assert!(is_allowed_lcu_get_path("/lol-match-history/v1/games/12345/timeline"));
         assert!(is_allowed_lcu_get_path("/lol-match-history/v1/game-timelines/12345"));
         assert!(!is_allowed_lcu_get_path("/lol-lobby/v2/lobby-extra"));
@@ -543,6 +585,39 @@ mod tests {
             Some("EndOfGame")
         );
         assert_eq!(parse_lcu_gameflow_ws_frame(r#"[8,"OtherEvent",{"data":"Lobby"}]"#), None);
+    }
+
+    #[tokio::test]
+    async fn already_in_champion_select_needs_no_phase_change_to_start() {
+        let state = LcuWatcherState::default();
+        let mut seen = Vec::new();
+        let stream = futures_util::stream::once(async {
+            tokio::task::yield_now().await;
+            Ok::<_, ()>(Message::Close(None))
+        });
+        watch_phases(Box::pin(stream), async { Some("ChampSelect".into()) }, &state,
+            |phase| seen.push(phase), || panic!("unexpected lobby")).await;
+        assert_eq!(seen, ["ChampSelect"]);
+        assert!(allows_http(state.phase.load(Ordering::Acquire)));
+    }
+
+    #[tokio::test]
+    async fn websocket_wins_over_stale_bootstrap_and_blocks_lobby_in_game() {
+        for phase in ["InProgress", "GameStart", "Reconnect", "Unrecognized"] {
+            let state = LcuWatcherState::default();
+            let mut seen = Vec::new();
+            let frames = futures_util::stream::iter([
+                Ok::<_, ()>(Message::Text(format!(r#"[8,"{GAMEFLOW_WS_EVENT}",{{"data":"{phase}"}}]"#))),
+                Ok(Message::Text(format!(r#"[8,"{LOBBY_WS_EVENT}",{{}}]"#))),
+            ]).chain(futures_util::stream::once(async {
+                tokio::task::yield_now().await;
+                Ok(Message::Close(None))
+            }));
+            watch_phases(Box::pin(frames), async { Some("ChampSelect".into()) }, &state,
+                |next| seen.push(next), || panic!("unexpected lobby")).await;
+            assert_eq!(seen, [phase]);
+            assert!(!allows_http(state.phase.load(Ordering::Acquire)));
+        }
     }
 
     #[tokio::test]

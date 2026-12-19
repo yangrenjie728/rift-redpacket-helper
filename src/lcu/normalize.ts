@@ -1,4 +1,5 @@
 import { playerDisplayName } from '../shared';
+import { readRoleQuests } from './role-quests';
 import type {
   MapPosition,
   MatchPlayer,
@@ -22,6 +23,8 @@ export interface RawLcuParticipant {
   teamPosition?: string;
   individualPosition?: string;
   selectedPosition?: string;
+  roleQuestCompletionTimeMs?: number;
+  roleQuestCompletionTimeSeconds?: number;
   pentakills?: number;
   pentaKills?: number;
   timeline?: { lane?: string; role?: string };
@@ -88,6 +91,8 @@ export interface RawTimelineFrame {
     participantId?: number;
     position?: { x?: number; y?: number };
     totalGold?: number;
+    minionsKilled?: number;
+    jungleMinionsKilled?: number;
     xp?: number;
     alive?: boolean;
     championStats?: { currentHealth?: number; health?: number };
@@ -96,8 +101,13 @@ export interface RawTimelineFrame {
 
 export interface RawTimelineEvent {
   type?: string;
+  itemId?: number;
   timestamp?: number;
   victimId?: number;
+  victimDamageReceived?: {
+    participantId?: number; basic?: boolean; spellSlot?: number;
+    magicDamage?: number; physicalDamage?: number; trueDamage?: number;
+  }[];
   killerId?: number;
   participantId?: number;
   assistingParticipantIds?: number[];
@@ -281,8 +291,12 @@ function normalizeParticipantFrame(key: string, item: NonNullable<RawTimelineFra
   const totalGold = numOrNull(item.totalGold);
   const experience = numOrNull(item.xp);
   const alive = typeof item.alive === 'boolean' ? item.alive : health === undefined ? null : health > 0;
+  const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 5000;
   return position !== null || totalGold !== null || experience !== null || alive !== null
-    ? { participantId, position, totalGold, experience, alive } : null;
+    ? { participantId, position, totalGold, experience, alive,
+        ...(count(item.minionsKilled) && { minionsKilled: item.minionsKilled }),
+        ...(count(item.jungleMinionsKilled) && { jungleMinionsKilled: item.jungleMinionsKilled }),
+      } : null;
 }
 
 export function normalizeTimelineFrames(raw: RawTimeline): TimelineFrame[] {
@@ -322,8 +336,22 @@ export function normalizeTimeline(
     const type = (event.type ?? '').toUpperCase();
 
     if (type === 'CHAMPION_KILL' && typeof event.victimId === 'number') {
+      const victimTeam = teamByParticipantId.get(event.victimId);
+      const spells = new Set<number>();
+      if (victimTeam && Array.isArray(event.victimDamageReceived)) {
+        for (const damage of event.victimDamageReceived) {
+          const attacker = damage?.participantId;
+          const slot = damage?.spellSlot;
+          if (!attacker || !teamByParticipantId.has(attacker) || teamByParticipantId.get(attacker) === victimTeam ||
+              damage.basic !== false || slot == null || !Number.isInteger(slot) || slot < 0 || slot > 3) continue;
+          if ([damage.magicDamage, damage.physicalDamage, damage.trueDamage].some(n => (numOrNull(n) ?? 0) > 0)) {
+            spells.add(attacker * 4 + slot);
+          }
+        }
+      }
       events.push({
         type: 'championKill',
+        ...(spells.size && spells.size <= 20 ? { enemyAbilitySources: spells.size } : {}),
         timestampMs: ts,
         victimId: event.victimId,
         ...(typeof event.killerId === 'number' && Number.isInteger(event.killerId) && event.killerId >= 0
@@ -693,6 +721,7 @@ export function normalizeMatchSnapshot(params: {
   const rawDuration = numOrNull(source.gameDuration) ?? 0;
   // LCU gameDuration 通常为秒（< 100_000），若为毫秒则直接使用
   const durationMs = rawDuration > 100_000 ? rawDuration : rawDuration * 1000;
+  if (source.mapId === 11) readRoleQuests(players, rawParticipants, rawTimelineEvents(params.rawTimeline), durationMs);
 
   const winningTeams = (source.teams ?? []).filter(
     (team) => (team.teamId === 100 || team.teamId === 200) &&

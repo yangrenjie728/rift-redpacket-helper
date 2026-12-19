@@ -53,7 +53,7 @@ pub struct ProtectionTable {
 }
 
 // 前端画布已转为静态 PNG。原生入口再次检查文件边界，去掉文字、EXIF 和其他附加块。
-fn decode_image(encoded: &str) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn decode_image(encoded: &str) -> Result<Vec<u8>, &'static str> {
     if encoded.len() > MAX_BYTES / 3 * 4 {
         return Err(BAD_PNG);
     }

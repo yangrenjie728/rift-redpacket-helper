@@ -93,10 +93,11 @@ export function ArbitrationCard({ round, allowHost, vote, onDecide }: {
   </section>;
 }
 
-export function ScoreBoard({ scored, snapshot, overrides, onOverride, onEditRoles, rolesDisabled, previousScores, card, preview, context = '单局评分' }: {
+export function ScoreBoard({ scored, snapshot, overrides, onOverride, onEditRoles, onReview, rolesDisabled, previousScores, card, preview, context = '单局评分' }: {
   scored: ScoredMatch; snapshot?: MatchSnapshot; overrides?: Partial<Record<string, Role>>;
   onOverride?: (value: Partial<Record<string, Role>>) => void;
   onEditRoles?: () => void;
+  onReview?: (playerId: string) => void;
   rolesDisabled?: boolean;
   previousScores?: PlayerScore[]; card?: VerdictCard; preview?: boolean; context?: string;
 }) {
@@ -113,15 +114,15 @@ export function ScoreBoard({ scored, snapshot, overrides, onOverride, onEditRole
       <h2>五人公平评分 <small>{conflict ? '待确认分路' : '自动分队内均分 100'}</small></h2>
       {onEditRoles && <button className="btn small secondary" disabled={rolesDisabled}
         onClick={onEditRoles}>{conflict ? '确认分路' : '调整分路'}</button>}
-      {canEdit && <button className="btn small secondary" aria-controls={labelId} aria-expanded={editing}
+      {canEdit && <button className="btn small secondary" disabled={rolesDisabled} aria-controls={labelId} aria-expanded={editing}
         onClick={() => setEditing(!editing)}>{editing ? '收起分路校正' : '校正分路试算'}</button>}
     </div>
     {conflict && <p className="banner amber role-warning" role="status">
       {canEdit || onEditRoles ? '双方分路未齐，确认后再显示评分。' : '双方分路未核实，本局免单。'}
     </p>}
     {editing && snapshot && onOverride && <div id={labelId}>
-      <RoleFields snapshot={snapshot} roles={resolveMatchRoles(snapshot, overrides).roles} onChange={onOverride} />
-      <button className="btn small secondary" onClick={() => onOverride({})}>还原默认</button>
+      <RoleFields snapshot={snapshot} disabled={rolesDisabled} roles={resolveMatchRoles(snapshot, overrides).roles} onChange={onOverride} />
+      <button className="btn small secondary" disabled={rolesDisabled} onClick={() => onOverride({})}>还原默认</button>
     </div>}
     <div className="score-list">
       {scores.map((player, i) => {
@@ -161,6 +162,8 @@ export function ScoreBoard({ scored, snapshot, overrides, onOverride, onEditRole
           </button>
           <div className={'score-detail ' + (expanded ? 'expanded' : '')} id={detailId} aria-hidden={!expanded} inert={!expanded}>
             <div>
+              {expanded && onReview && <button className="btn small secondary" type="button" onClick={() => onReview(player.playerId)}>
+                用 AI 复核这名队友 ›</button>}
               {player.protection && <p className="fine-print">
                 {player.protection.reviewed ? '含房主补录' : '战绩面板'} · 队友治疗 {player.protection.healing ?? '未知'} · 队友护盾 {player.protection.shielding ?? '未知'} · 合计 {player.protection.total ?? '待补齐'}
               </p>}

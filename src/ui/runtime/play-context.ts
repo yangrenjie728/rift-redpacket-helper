@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CHAMPION_IDS, championName } from '../../scoring/archetypes';
 import { deathRiskNote } from '../../scoring/explain';
+import { laneSummary } from '../../scoring/laning';
 import { ROLES, type MatchPlayer, type MatchSnapshot, type PlayerScore } from '../../shared';
 
 const monsters = { baron: '大龙', dragon: '小龙', elderDragon: '远古龙', herald: '先锋', voidGrub: '巢虫', other: '史诗野怪' };
@@ -100,6 +101,10 @@ export function buildPlayContext(snapshot: MatchSnapshot, score: PlayerScore, no
     '，队友护盾 ' + (protection.shielding ?? '未知') + '，合计 ' + (protection.total ?? '未知') + '。勿重复计分。',
   ] : [];
   if (score.deathRisk) summary.push('自动分已计入频繁阵亡。' + deathRiskNote(score));
+  if (score.roleQuest || score.laneEvidence) {
+    summary.push('对线差值和阵亡仅供核实。' + (score.roleQuest ? '任务差已计入。' : '任务时间不足。') +
+      '技能来源数不等于命中数，不能据此认定责任。', ...laneSummary(score));
+  }
   const limited = partial || summary.length + periods.length + events.length > 75;
   if (limited && events.length) summary.push('时间轴仅有部分记录，未记录不代表未参与');
   return {

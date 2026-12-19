@@ -2,6 +2,17 @@ export const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const;
 export type Role = (typeof ROLES)[number];
 export type TeamId = 100 | 200;
 
+/** Source data only. An item transition is a hint until a host confirms the pair. */
+export interface RoleQuest {
+  role: Role;
+  timestampMs: number;
+  source: 'timeline' | 'panel' | 'item';
+}
+
+export const validQuestTime = (ms: unknown, durationMs: number): ms is number =>
+  typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 180_000 &&
+  Number.isFinite(durationMs) && ms <= durationMs;
+
 export interface PlayerStats {
   kills: number;
   pentakills?: number;
@@ -51,6 +62,7 @@ export interface MatchPlayer {
   teamId: TeamId;
   role: Role | null;
   roleSource?: RoleSource;
+  roleQuest?: RoleQuest;
   champion: string;
   afk: boolean | null;
   stats: PlayerStats;
@@ -66,6 +78,8 @@ export interface TimelineParticipantFrame {
   position: MapPosition | null;
   totalGold: number | null;
   experience: number | null;
+  minionsKilled?: number;
+  jungleMinionsKilled?: number;
   alive: boolean | null;
 }
 
@@ -82,6 +96,8 @@ export type TimelineEvent =
       killerId: number | null;
       /** False if the source omitted the killer field, as opposed to an explicit execution. */
       killerIdKnown?: boolean;
+      /** Distinct enemy ability slots with damage recorded at this death. Not a hit count. */
+      enemyAbilitySources?: number;
       assistingParticipantIds: number[] | null;
       position: MapPosition | null;
     }

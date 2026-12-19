@@ -1,4 +1,6 @@
 import type { CalibrationMetric, PlayerScore, ScoreDimension } from '../shared';
+import { formatMatchClock } from './timeline';
+import { questDifference } from './laning';
 
 const LABELS: Record<CalibrationMetric, string> = {
   participation: '参团', earlyParticipation: '前期参团', kda: '有效 KDA', survival: '存活',
@@ -58,7 +60,7 @@ export function explainScore(player: PlayerScore) {
     const [laneTenths] = apportion([lane, points[i]! - lane], tenths);
     return {
       key, label: LABELS[key as CalibrationMetric] ?? dims[0]!.label, dimensions: dims,
-      weight: dims.reduce((sum, d) => sum + d.weight, 0), tenths, laneTenths: laneTenths!,
+      weight: dims.reduce((sum, d) => sum + d.weight, 0), tenths, laneTenths: key === 'roleQuest' ? tenths : laneTenths!,
       paired, counted: dims.some(d => d.absolute !== null || d.laneAdvantage !== null),
     };
   });
@@ -75,12 +77,16 @@ export function explainScore(player: PlayerScore) {
 
 export function scoreHighlights(player: PlayerScore): string[] {
   const explanation = explainScore(player);
-  const items = explanation?.main.map(item => item.label + ' ' + signed(item.tenths)) ?? [];
+  const highlight = (item: ScoreItem) => item.label + ' ' + signed(item.tenths) +
+    (item.key === 'roleQuest' && player.roleQuest ? '（' + questDifference(player.roleQuest) + '）' : '');
+  const items = explanation?.main.map(highlight) ?? [];
   const deaths = explanation?.items.find(i => i.key === 'excessDeaths');
   if (deaths && deaths.tenths < 0 && !explanation?.main.includes(deaths)) {
     items.push(deaths.label + ' ' + signed(deaths.tenths));
   }
   if (player.deathRisk?.limited) items.push('自动分上限 115');
+  const quest = explanation?.items.find(i => i.key === 'roleQuest');
+  if (quest?.tenths && !explanation?.main.includes(quest)) items.push(highlight(quest));
   if (player.review) items.push('AI 复核 ' + signed(player.review.delta * 10));
   return items;
 }
@@ -105,6 +111,7 @@ export function metricReading(item: ScoreItem, kind: 'own' | 'rival' | 'referenc
   const d = item.dimensions[0]!;
   const value = kind === 'reference' ? d.referenceValue ?? null : kind === 'rival' ? d.enemyValue : d.ourValue;
   if (value === null) return '未提供';
+  if (item.key === 'roleQuest') return formatMatchClock(value * 1000);
   if (item.key === 'excessDeaths' && kind === 'own' && d.referenceValue != null) {
     return deathRateText(value, d.referenceValue) + ' ' + d.unit;
   }

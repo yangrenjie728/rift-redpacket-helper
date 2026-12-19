@@ -4,7 +4,7 @@
  * ACE 反作弊红线保障：
  * - 仅允许白名单只读路径发起 GET 请求，禁止任何写入操作。
  * - 严禁对局进行中（InProgress）轮询任何接口。
- * - 仅在进入 Lobby 时缓存 5 人 PUUID，在进入 EndOfGame 时低频触发详情 + 时间轴拉取（最多重试 3 次）。
+ * - 赛前只从组队名单核验五排，在进入 EndOfGame 时低频触发详情 + 时间轴拉取（最多重试 3 次）。
  */
 import type { MatchPlayerRef, MatchSnapshot } from '../shared';
 import { validateFiveStackMatch, SOLO_DUO_QUEUE_ID, type MatchEligibility } from './filter';
@@ -41,6 +41,7 @@ export type GameflowPhase =
 const ALLOWED_LCU_GET_PREFIXES = [
   '/lol-gameflow/v1/gameflow-phase',
   '/lol-lobby/v2/lobby',
+  '/lol-lobby/v2/lobby/members',
   '/lol-summoner/v1/current-summoner',
   '/lol-end-of-game/v1/eog-stats-block',
   '/lol-match-history/v1/games/',
@@ -88,6 +89,8 @@ export interface CollectResult {
   snapshot?: MatchSnapshot;
   source?: 'lcu' | 'sgp';
   timelineDegraded?: boolean;
+  /** Automatic fallback only if we could not observe a roster at all. */
+  unverifiedPreview?: true;
   reason?: string;
 }
 
@@ -97,6 +100,17 @@ interface RawLobby {
     summonerName?: string;
     gameName?: string;
   }[];
+}
+
+function partyMembers(rows: NonNullable<RawLobby['members']>) {
+  const members: MatchPlayerRef[] = [];
+  if (rows.length > 5) return members;
+  for (const row of rows) {
+    const id = typeof row?.puuid === 'string' ? row.puuid.trim() : '';
+    if (!id || /^0[-0]*$/.test(id) || members.some(p => p.playerId === id)) continue;
+    members.push({ playerId: id, displayName: row.gameName || row.summonerName || '队友 ' + (members.length + 1) });
+  }
+  return members;
 }
 
 interface RawHistoryEntry {
@@ -160,8 +174,12 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
   } = options;
 
   let cachedPremade: MatchPlayerRef[] = [];
+  let rosterSize = 0;
   let premadeCapturedAt: number | undefined;
   let lastCollectedGameId: string | null = null;
+  // A result can be published later than the conclusion screen. Only this
+  // exact game can reuse its pre-game proof during a manual history retry.
+  let pendingResult: { gameId: string; cachedIds: string[]; capturedAt: number } | undefined;
 
   let gameflowPhase: GameflowPhase = 'None';
   let phaseSequence = 0;
@@ -254,7 +272,7 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
 
   function captureBatch(origin: 'live-lobby' | 'lcu-history', fromEndOfGame = false) {
     return {
-      origin, fromEndOfGame, cachedIds: cachedPremade.map((p) => p.playerId),
+      origin, fromEndOfGame, rosterSize, cachedIds: cachedPremade.map((p) => p.playerId),
       capturedAt: premadeCapturedAt, signal: restricted.signal,
     };
   }
@@ -269,13 +287,21 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
     let rawMatch: RawLcuMatch | null = null;
     let source: 'lcu' | 'sgp' = 'lcu';
 
-    try {
-      rawMatch = await safeGet<RawLcuMatch>(
-        `/lol-match-history/v1/games/${encodeURIComponent(gameId)}`, signal,
-      );
-    } catch {
-      guard(signal);
-      rawMatch = null;
+    const tries = fromEndOfGame ? 3 : 1;
+    for (let attempt = 0; attempt < tries; attempt++) {
+      if (attempt && retryDelayMs > 0) await whileAllowed(signal, () => wait(retryDelayMs));
+      try {
+        const raw = await safeGet<RawLcuMatch>(
+          `/lol-match-history/v1/games/${encodeURIComponent(gameId)}`, signal,
+        );
+        const detail = raw?.info ?? raw;
+        if (!detail || !Array.isArray(detail.participants) || !detail.participants.length) continue;
+        if ((nativeLive || fromEndOfGame) && detail.gameId != null && String(detail.gameId) !== gameId) continue;
+        rawMatch = raw;
+        break;
+      } catch {
+        guard(signal);
+      }
     }
 
     if ((!rawMatch || needsSgpFallback(rawMatch)) && sgp) {
@@ -331,6 +357,9 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
     if (!eligibility.eligible) {
       return {
         status: eligibility.requiresManualReview ? 'manual_review' : 'ignored',
+        ...(fromEndOfGame && eligibility.reason === 'not_five_stack' && cachedIds.length < 5 &&
+          (batch.rosterSize === 0 || batch.rosterSize === 5) &&
+          snapshot.queueId !== SOLO_DUO_QUEUE_ID && { unverifiedPreview: true as const }),
         eligibility,
         snapshot,
         source,
@@ -357,17 +386,32 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
       const sequence = phaseSequence;
       if (lobbyRead && lobbyReadSequence === sequence) return lobbyRead;
       const request = (async () => {
-        const lobby = await safeGet<RawLobby>('/lol-lobby/v2/lobby');
-        if (!Array.isArray(lobby?.members)) throw new Error('大厅未返回有效的组队名单。');
-        const members = lobby.members
-          .filter((m) => typeof m?.puuid === 'string' && m.puuid.length > 0)
-          .map((m) => ({
-            playerId: m.puuid!,
-            displayName: m.gameName || m.summonerName || m.puuid!.slice(0, 8),
-          }));
+        const signal = restricted.signal;
+        const champSelect = gameflowPhase === 'ChampSelect';
+        let rows: RawLobby['members'];
+        try {
+          rows = (await safeGet<RawLobby>('/lol-lobby/v2/lobby', signal))?.members;
+        } catch (error) {
+          if (!champSelect) throw error;
+          guard(signal);
+        }
+        // Some clients only return the separate party roster during draft.
+        // Never infer a premade from the five matchmade players in myTeam.
+        const members = Array.isArray(rows) ? partyMembers(rows) : [];
+        if (champSelect && sequence === phaseSequence && (!Array.isArray(rows) ||
+            (!rows.length && !cachedPremade.length) || (rows.length === 5 && members.length < 5))) {
+          try {
+            const roster = await safeGet<RawLobby['members']>('/lol-lobby/v2/lobby/members', signal);
+            if (Array.isArray(roster)) rows = roster;
+          } catch {
+            guard(signal);
+          }
+        }
+        if (!Array.isArray(rows)) throw new Error('大厅未返回有效的组队名单。');
         if (sequence === phaseSequence) {
-          cachedPremade = members;
-          premadeCapturedAt = members.length === 5 ? now() : undefined;
+          rosterSize = rows.length;
+          cachedPremade = partyMembers(rows);
+          premadeCapturedAt = cachedPremade.length === 5 ? now() : undefined;
         }
         return [...cachedPremade];
       })();
@@ -389,7 +433,9 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
       gameId: string,
       opts: CollectHistoricalOptions = {},
     ): Promise<CollectResult> {
-      return collectMatchInternal(gameId, opts, captureBatch('lcu-history'));
+      const batch = captureBatch('lcu-history');
+      const proof = pendingResult?.gameId === gameId ? pendingResult : undefined;
+      return collectMatchInternal(gameId, opts, proof ? { ...batch, cachedIds: proof.cachedIds, capturedAt: proof.capturedAt } : batch);
     },
 
     async listRecentMatches(limit = 10): Promise<RecentMatchListResult> {
@@ -459,6 +505,7 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
       if (phase === 'Lobby' || (['Matchmaking', 'ReadyCheck', 'ChampSelect'].includes(phase) && phase !== previous)) {
         if (phase === 'Lobby' && previous !== 'Lobby') {
           cachedPremade = [];
+          rosterSize = 0;
           premadeCapturedAt = undefined;
         }
         try {
@@ -472,11 +519,13 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
       }
       if (phase === 'None') {
         cachedPremade = [];
+        rosterSize = 0;
         premadeCapturedAt = undefined;
       }
       if (phase !== 'EndOfGame' || previous === 'EndOfGame') return null;
 
       const batch = captureBatch('live-lobby', true);
+      const endSequence = phaseSequence;
       let gameId: string | null = null;
       let ourPuuid: string | undefined;
       let eog: RawEogBlock | undefined;
@@ -488,13 +537,18 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
         // 可继续从 cachedPremade 推断我方阵营
       }
 
-      try {
-        eog = await safeGet<RawEogBlock>('/lol-end-of-game/v1/eog-stats-block', signal);
-        if (eog?.gameId !== undefined && eog.gameId !== null) {
-          gameId = String(eog.gameId);
+      // The phase event can arrive before the end screen has a game ID.
+      for (let attempt = 0; attempt < 3 && !gameId; attempt++) {
+        if (signal.aborted || (attempt && phaseSequence !== endSequence)) return null;
+        try {
+          if (attempt && retryDelayMs > 0) await whileAllowed(signal, () => wait(retryDelayMs));
+          if (attempt && phaseSequence !== endSequence) return null;
+          eog = await safeGet<RawEogBlock>('/lol-end-of-game/v1/eog-stats-block', signal);
+          const id = String(eog?.gameId ?? '').trim();
+          if (id && id !== '0' && (id !== lastCollectedGameId || attempt === 2)) gameId = id;
+        } catch {
+          if (signal.aborted) return null;
         }
-      } catch {
-        gameId = null;
       }
 
       if (signal.aborted) return null;
@@ -505,8 +559,12 @@ export function createReadOnlyCollector(options: CollectorOptions): ReadOnlyMatc
         return { status: 'ignored', reason: 'duplicate_game_id' };
       }
 
+      pendingResult = batch.cachedIds.length === 5 && batch.capturedAt !== undefined
+        ? { gameId, cachedIds: batch.cachedIds, capturedAt: batch.capturedAt } : undefined;
       const result = await collectMatchInternal(gameId, { ourPuuid }, { ...batch, eog });
-      if (result.status === 'collected' || result.status === 'manual_review') {
+      if (result.status !== 'error' && pendingResult?.gameId === gameId) pendingResult = undefined;
+      if (result.status === 'collected' || result.status === 'manual_review' ||
+          result.eligibility?.reason === 'not_five_stack') {
         lastCollectedGameId = gameId;
       }
       return result;
