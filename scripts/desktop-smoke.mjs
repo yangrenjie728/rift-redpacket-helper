@@ -68,6 +68,49 @@ async function exercise(players) {
   }
   async function play() { emit('InProgress'); await pause(100); }
   function check(ok, message) { if (!ok) throw Error(message); }
+  function onScreen(button) {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return width > 0 && height > 0 && button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }
+  await click('规则与连接');
+  const advanced = document.querySelector('details.advanced');
+  advanced.querySelector('summary').click();
+  const examples = [...advanced.querySelectorAll('button[data-scenario]')];
+  check(examples.length === 7, 'missing example or exercise');
+  const amount = document.querySelector('.amount-editor input');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(amount, '7');
+  amount.dispatchEvent(new Event('input', { bubbles: true }));
+  for (const entry of examples) {
+    entry.scrollIntoView({ block: 'center' });
+    entry.click();
+    await see('返回高级与演练');
+    const back = document.querySelector('.scenario-nav button');
+    check(onScreen(back) && !advanced.offsetWidth, 'example did not replace settings');
+    window.scrollTo(0, document.body.scrollHeight);
+    await pause(100);
+    check(onScreen(back), 'return button scrolled out of view');
+    back.click();
+    await until(() => document.activeElement === entry, 'return focus ' + entry.dataset.scenario);
+    check(advanced.open && onScreen(entry) && amount.value === '7', 'lost origin or settings draft');
+  }
+  await click('看评分示例');
+  await click('规则与连接');
+  check(advanced.open && onScreen(examples[0]), 'settings tab lost the exercise list');
+  await click('看评分示例');
+  await click('核对时间');
+  await click('补录双方时间');
+  const escape = target => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  escape(document.querySelector('.quest-pair input'));
+  await pause(100);
+  check(!!document.querySelector('.scenario-nav'), 'Escape exited an active editor');
+  escape(document.body);
+  await until(() => document.activeElement === examples[0], 'keyboard return');
+  await click('今晚有吗');
+  await click('看个示例局');
+  await click('返回首页');
+  await see('开始今晚');
+  check(document.activeElement?.textContent === '看个示例局', 'home example returned to wrong place');
+  check(!reads && !clipboardWrites, 'an example triggered a client read or report');
   await click('开始今晚');
   await see('已核实 5 人');
   await play();
@@ -79,6 +122,12 @@ async function exercise(players) {
   check(reads === before, 'in-game requests');
   emit('EndOfGame');
   await see('赛后复核');
+  await click('规则与连接');
+  document.querySelector('.advanced summary').click();
+  await click('战犯公审');
+  await click('返回高级与演练');
+  check(document.querySelector('.advanced').open && !clipboardWrites, 'exercise affected a pending review');
+  await click('返回复核');
   await click('核对时间');
   await click('补录双方时间');
   const inputs = document.querySelectorAll('.quest-pair input');
@@ -136,7 +185,7 @@ try {
   if (!stdout.includes('<body>SMOKE_OK</body>')) {
     throw Error(stdout.match(/<body>(SMOKE_FAIL [^<]*)/)?.[1] ?? 'UI check did not finish');
   }
-  console.log('Passed: draft join, quest confirmation, queue, in-game navigation, local trial, no unexpected calls.');
+  console.log('Passed: example return, settings drafts, draft join, quest confirmation, queue, in-game navigation, local trial, no unexpected calls.');
 } finally {
   if (dirname(resolve(temp)) === resolve(tmpdir()) && basename(temp).startsWith('rift-ui-test-')) {
     await rm(temp, { recursive: true, force: true, maxRetries: 4 });

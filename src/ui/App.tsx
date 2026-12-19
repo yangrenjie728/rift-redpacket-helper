@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { reconcileReceipts } from '../billing/ledger';
 import { wechatReport } from '../notifier/wechat';
 import { scoringExample } from './mock/example';
@@ -17,7 +17,7 @@ import type { ProtectionEdits } from '../scoring/protection';
 import { AmountBar, NightSettings, loadPreferences, savePreferences, type KookPreferences } from './components/NightSettings';
 import { NightBill } from './components/NightBill';
 import { ArbitrationCard, formatArbitrationClock, ScoreBoard, SimulationControls, VerdictSummary } from './components/RoundView';
-import { DropArea, RoundActions } from './components/MatchControls';
+import { DropArea, RoundActions, ScenarioNav } from './components/MatchControls';
 import { History, historyEntries, HistoryRows } from './components/History';
 import {
   clearLocalHistory, historyEnabled, historyKey, readLocalHistory, rememberLocalMatch, setHistoryEnabled,
@@ -40,7 +40,8 @@ const NAV = [
   { id: 'ledger', label: '今晚账单' }, { id: 'settings', label: '规则与连接' },
 ] as const;
 type Tab = (typeof NAV)[number]['id'] | 'home';
-type Selection = { kind: 'current' } | { kind: 'locked'; index: number } | { kind: 'replay' | 'scenario'; id: string };
+type Selection = { kind: 'current' } | { kind: 'locked'; index: number } | { kind: 'replay'; id: string }
+  | { kind: 'scenario'; id: string; from: 'home' | 'settings' };
 const EXAMPLE = scoringExample();
 type Reviews = ReadonlyMap<string, PlayAdjustment>;
 interface LiveReview {
@@ -90,6 +91,7 @@ export function App() {
   const rosterCooldown = useRef(0);
   const [roundFocus, setRoundFocus] = useState(0);
   const main = useRef<HTMLElement>(null);
+  const restoreScenario = useRef<string | null>(null);
   const lastFocusedRound = useRef(0);
   const [editAmounts, setEditAmounts] = useState(false);
   const [saveLocal, setSaveLocal] = useState(() => nativeMode && historyEnabled());
@@ -671,6 +673,23 @@ export function App() {
     setWatchMenu(false);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
+  const example = tab === 'desk' && selection.kind === 'scenario' ? selection : null;
+  function leaveExample() {
+    if (!example) return;
+    restoreScenario.current = example.id;
+    setSelection(CURRENT);
+    setSimulation(null);
+    openTab(example.from);
+  }
+  useLayoutEffect(() => {
+    const id = restoreScenario.current;
+    if (!id) return;
+    restoreScenario.current = null;
+    const entry = main.current?.querySelector<HTMLButtonElement>(`button[data-scenario="${id}"]`);
+    if (!entry) return;
+    entry.focus({ preventScroll: true });
+    (entry.closest('details') ?? entry).scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [tab]);
   function addHistoryEntry(snapshot: MatchSnapshot, label = '客户端战绩', open = true) {
     replayRef.current = replayRef.current.filter(e => !e.local || e.snapshot.matchId !== historyKey(snapshot));
     const existing = replayRef.current.find((entry) => entry.snapshot.matchId === snapshot.matchId);
@@ -949,7 +968,7 @@ export function App() {
   const history = useMemo(() => historyEntries(rounds, replays), [rounds, replays]);
   const last = history[0];
   const viewingHistory = tab === 'desk' && !!(selectedRecord || replay);
-  const activeTab = viewingHistory ? 'history' : tab === 'home' ? 'desk' : tab;
+  const activeTab = viewingHistory ? 'history' : example?.from === 'settings' ? 'settings' : tab === 'home' ? 'desk' : tab;
   const showingHome = tab === 'home' || (tab === 'desk' && !card && !currentPending && !activeReview);
   function openCurrent() {
     if (inGame || (!round && !review)) openTab('home');
@@ -992,7 +1011,8 @@ export function App() {
         </button>
         <nav className="segments" aria-label="主导航" style={{ '--tab': NAV.findIndex((item) => item.id === activeTab) } as CSSProperties}>
           {NAV.map((item) => <button key={item.id} aria-current={activeTab === item.id ? 'page' : undefined}
-            onClick={() => item.id === 'desk' ? openCurrent() : openTab(item.id)}>{item.label}
+            onClick={() => item.id === 'desk' ? openCurrent() :
+              item.id === 'settings' && example?.from === 'settings' ? leaveExample() : openTab(item.id)}>{item.label}
             {item.id === 'history' && history.length > 0 && <span className="nav-count">{history.length}</span>}
             {item.id === 'ledger' && rounds.length > 0 && <span className="nav-count">{rounds.length}</span>}</button>)}
         </nav>
@@ -1066,11 +1086,13 @@ export function App() {
               {last && <button className="btn primary" onClick={() => selectRound(last.target)}>看上一局</button>}
               <button className="btn secondary" onClick={() => { openTab('history'); if (!inGame && !last) void loadRecentHistory(); }}>查看最近战绩</button>
               <button className="btn quiet" onClick={() => fileInput.current?.click()}>导入战绩文件</button>
-              <button className="btn quiet" onClick={() => selectRound({ kind: 'scenario', id: 'panel-example' })}>看个示例局</button>
+              <button className="btn quiet" data-scenario="panel-example"
+                onClick={() => selectRound({ kind: 'scenario', id: 'panel-example', from: 'home' })}>看个示例局</button>
             </div>
           </> : <div className="actions centered">
             <button className="btn primary launch" onClick={() => fileInput.current?.click()}>导入战绩文件试算</button>
-            <button className="btn secondary" onClick={() => selectRound({ kind: 'scenario', id: 'panel-example' })}>看个示例局</button>
+            <button className="btn secondary" data-scenario="panel-example"
+              onClick={() => selectRound({ kind: 'scenario', id: 'panel-example', from: 'home' })}>看个示例局</button>
           </div>}
           <small className="drop-hint">也可以拖入一份或多份战绩文件</small>
         </DropArea>
@@ -1080,6 +1102,7 @@ export function App() {
         </section>}
       </>}
       {(card || currentPending || activeReview) && <div className="round-view" hidden={tab !== 'desk'}>
+          {example && <ScenarioNav from={example.from} label={scenario?.label ?? '评分示例'} onBack={leaveExample} />}
           {viewingHistory && <div className="spread history-heading">
             <button className="btn small quiet" onClick={() => openTab('history')}>‹ 全部往局</button>
             <strong>{selectedRecord ? '第 ' + selectedRecord.index + ' 局 · 已锁单' : replay?.label}</strong>
@@ -1087,8 +1110,8 @@ export function App() {
           {!currentPending && <AmountBar amounts={config.amounts} editing={editAmounts && !pending} disabled={pending}
             onToggle={() => setEditAmounts(!editAmounts)} onApply={applyAmounts} />}
           <div className={'round-stack' + (activeReview ? ' live-review' : previewMode ? ' trial-view' : '')} key={viewedId}>
-            {previewMode && <div className="banner blue spread preview-banner">
-              <span>{previewMode === 'scenario' ? '示例局' : '离线试算'} · 不计入今晚账单，不用发包</span>
+            {previewMode === 'replay' && <div className="banner blue spread preview-banner">
+              <span>离线试算 · 不计入今晚账单，不用发包</span>
               <button className="btn quiet small" onClick={openCurrent}>返回当前对局</button>
               {canSupplement && replay && !!hasTrial &&
                 <span>撤销全部试算调整后可补录。正式复核需单独确认。</span>}
@@ -1220,12 +1243,16 @@ export function App() {
         reviewing={!!review} onBack={() => selectRound(CURRENT)} onReceipt={(id, fen) => setReceipts((previous) =>
           updateReceiptForIdentity(previous, id, fen, officialPlayers, kookPrefs.bindings))}
         onShare={shareLedger} onReset={resetTonight} />}
-      {tab === 'settings' && <NightSettings config={config} locked={pending}
+      {/* Keep the expanded exercise list and unsaved form fields during this round trip only. */}
+      {(tab === 'settings' || example?.from === 'settings') && <div hidden={tab !== 'settings'}>
+        <NightSettings config={config} locked={pending}
         review={nativeMode ? { enabled: reviewFirst, pending: !!review, set: setReviewFirst } : undefined}
         players={lobbyPlayers.length ? lobbyPlayers : players} openingReady={lobbyPlayers.length === 5}
         kook={kookPrefs} token={token}
-        onApply={applySettings} onKook={updateKook} onOpening={() => void sendOpeningCard()} onScenario={(id) => selectRound({ kind: 'scenario', id })}
-        openingStatus={openingStatus} />}
+        onApply={applySettings} onKook={updateKook} onOpening={() => void sendOpeningCard()}
+        onScenario={(id) => selectRound({ kind: 'scenario', id, from: 'settings' })}
+        openingStatus={openingStatus} />
+      </div>}
     </main>
 
   </div>;

@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { MatchSnapshot } from '../../shared';
 import { createMatchExport, saveMatchExport } from '../runtime/match-files';
 import { CopyText } from './CopyText';
@@ -32,6 +32,28 @@ export function DropArea({ className, onFiles, children }: {
       setDragging(false);
       onFiles(Array.from(event.dataTransfer.files));
     }}>{children}</div>;
+}
+
+export function ScenarioNav({ from, label, onBack }: {
+  from: 'settings' | 'home'; label: string; onBack: () => void;
+}) {
+  useEffect(() => {
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat ||
+          document.fullscreenElement || (event.target instanceof Element &&
+          event.target.closest('input, select, textarea, [contenteditable], video, [role="dialog"]'))) return;
+      event.preventDefault();
+      onBack();
+    }
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [onBack]);
+  return <div className="scenario-nav spread">
+    <button type="button" className="btn primary small" aria-keyshortcuts="Escape" title="返回（Esc）" onClick={onBack}>
+      <span aria-hidden="true">←</span> {from === 'settings' ? '返回高级与演练' : '返回首页'}
+    </button>
+    <span>{label} · 不记账<span className="scenario-note">，不用发包</span></span>
+  </div>;
 }
 
 export function RoundActions({ text, wechat, preview, snapshot, desktop }: {

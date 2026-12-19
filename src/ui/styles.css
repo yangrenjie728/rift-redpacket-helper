@@ -267,6 +267,15 @@ legend { padding-inline: 4px; font-weight: 650; }
 .history-row small { color: var(--muted); line-height: 1.6; }
 .history-tail { color: var(--blue); font-weight: 650; font-size: 13px; }
 .round-view > * + * { margin-top: 13px; }
+.round-view:has(> .scenario-nav) { --scenario-height: 49px; }
+.scenario-nav {
+  position: sticky; top: var(--header); z-index: 3; min-height: var(--scenario-height);
+  padding: 7px 12px 7px 8px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); box-shadow: var(--shadow); color: var(--muted); font-size: 13px;
+}
+.scenario-nav .btn { flex: none; }
+.scenario-nav > span { text-align: right; }
+@media (max-width: 480px) { .scenario-nav .scenario-note { display: none; } }
 .import-report { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
 .import-report details { min-width: 0; padding-block: 7px; }
 .banner details ul { padding-inline-start: 17px; margin-top: 6px; }
@@ -386,7 +395,7 @@ legend { padding-inline: 4px; font-weight: 650; }
   .score-readout b { font-size: 24px; }
 }
 .round-verdict { display: grid; gap: 14px; min-width: 0; align-content: start; }
-.round-stack :is(.scores,.review-status,.quest-panel,.play-review) { scroll-margin-top: calc(var(--header) + 14px); }
+.round-stack :is(.scores,.review-status,.quest-panel,.play-review) { scroll-margin-top: calc(var(--header) + var(--scenario-height, 0px) + 14px); }
 .review-links { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; }
 .review-links button { color: var(--blue); font-size: 13px; padding: 4px 0; border: none; background: none; }
 .review-links button:hover { text-decoration: underline; }
@@ -425,7 +434,7 @@ legend { padding-inline: 4px; font-weight: 650; }
   .round-stack .payment-list b { white-space: normal; }
 }
 @media (min-width: 1030px) and (min-height: 660px) {
-  .round-stack .scores:not(:has(.expanded, .role-editor)) { position: sticky; top: calc(var(--header) + 14px); }
+  .round-stack .scores:not(:has(.expanded, .role-editor)) { position: sticky; top: calc(var(--header) + var(--scenario-height, 0px) + 14px); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

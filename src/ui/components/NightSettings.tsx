@@ -193,7 +193,11 @@ export function NightSettings({ config, locked, players, openingReady, kook, tok
       </div> : <p className="muted">不配置也能正常用，一键复制发微信/QQ 群。</p>}
     </section>
     <details className="card advanced"><summary>高级与演练</summary>
-      <div className="actions"><button className="btn secondary small" onClick={() => onScenario('panel-example')}>看评分示例</button>{SCENARIOS.map((scenario) => <button className="btn secondary small" onClick={() => onScenario(scenario.id)} key={scenario.id}>{scenario.label}</button>)}</div>
+      <div className="actions">
+        <button className="btn secondary small" data-scenario="panel-example" onClick={() => onScenario('panel-example')}>看评分示例</button>
+        {SCENARIOS.map(scenario => <button className="btn secondary small" data-scenario={scenario.id} aria-label={'演练 ' + scenario.label}
+          key={scenario.id} onClick={() => onScenario(scenario.id)}>{scenario.label}</button>)}
+      </div>
       <Switch label="离线复盘对照旧版评分（V1）" checked={config.scoringVersion === 'v1'} disabled={locked}
         onChange={(checked) => onApply({ ...config, scoringVersion: checked ? 'v1' : 'v2' })} />
       <p className="fine-print">国服客户端连接只读。对局期间暂停读取战绩，赛后在桌面显示结果。</p>
