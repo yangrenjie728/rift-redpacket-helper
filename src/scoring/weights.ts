@@ -102,6 +102,14 @@ export const CORE_WEIGHTS: Record<Role, V2Weights> = {
     controlWards: .045, earlyParticipation: .05 },
 };
 
+// The same-frame lane comparison replaces part of the original core.
+// No extra budget for farming on top of end-of-game damage or gold.
+export const LANING_WEIGHTS: Partial<Record<Role, { core: V2Weights; lead: number }>> = {
+  TOP: { core: { ...CORE_WEIGHTS.TOP, goldRate: .11 }, lead: .07 },
+  MIDDLE: { core: { ...CORE_WEIGHTS.MIDDLE, damageShare: .10, damageEfficiency: .09 }, lead: .07 },
+  BOTTOM: { core: { ...CORE_WEIGHTS.BOTTOM, damageShare: .12, damageEfficiency: .08 }, lead: .13 },
+};
+
 export const SPECIALTY_WEIGHTS: Record<Archetype, V2Weights> = {
   engage_tank: { cc: .57, durability: .27, mitigated: .10, takenShare: .06 },
   enchanter: { allyProtection: .84, cc: .16 },
@@ -117,4 +125,5 @@ export const SPECIALTY_WEIGHTS: Record<Archetype, V2Weights> = {
   assassin_roam: { earlyParticipation: .20, participation: .20, damageEfficiency: .30, kda: .30 },
   utility_mid: { participation: .35, cc: .42, vision: .23 },
   marksman_carry: { damageShare: .40, damageEfficiency: .40, tower: .20 },
+  utility_marksman: { damageShare: .35, damageEfficiency: .30, tower: .20, cc: .15 },
 };

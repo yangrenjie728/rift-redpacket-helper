@@ -7,12 +7,12 @@ import {
 import { ARCHETYPE_LABELS, championName, findArchetype } from './archetypes';
 import { deathCost, deathRisk, gainAllowance } from './death-risk';
 import { scoreMatchV1 } from './engine-v1';
-import { laneEvidence, questAdjustment, questPair, type QuestEdits } from './laning';
+import { laneDevelopment, laneEvidence, laneWindows, questAdjustment, questPair, type QuestEdits } from './laning';
 import { buildMetrics, clamp, teamContext, type Bounds, type Metric } from './metrics';
 import { resolveMatchRoles, type RoleAssignments } from './roles';
 import { prepareProtection, protectionTotal, withProtection, type ProtectionEdits } from './protection';
 import { analyzeTimeline, formatMatchClock, type TimelineAnalysisOptions } from './timeline';
-import { CORE_WEIGHTS, SPECIALTY_WEIGHT, SPECIALTY_WEIGHTS, type V2Weights } from './weights';
+import { CORE_WEIGHTS, LANING_WEIGHTS, SPECIALTY_WEIGHT, SPECIALTY_WEIGHTS, type V2Weights } from './weights';
 
 export { normalizeTeamScores } from './engine-v1';
 
@@ -65,6 +65,7 @@ interface RatedPlayer {
 function evaluatePlayer(
   item: Assessment, opponent: Assessment | undefined, options: ScoringOptions, omissions: ReadonlySet<CalibrationMetric>,
   roleQuest?: PlayerScore['roleQuest'],
+  development?: ReturnType<typeof laneDevelopment>,
 ): RatedPlayer {
   const calibration = item.role ? options.roleCalibration?.[item.role] : undefined;
   const raw: Range = [0, 0, 0];
@@ -72,6 +73,7 @@ function evaluatePlayer(
   const dimensions: ScoreDimension[] = [];
   let coverage = 0;
   let availableWeight = 1;
+  const laning = item.role && development && LANING_WEIGHTS[item.role];
 
   function scoreGroup(weights: V2Weights, budget: number, specialty: boolean) {
     for (const [metric, fraction] of Object.entries(weights) as [CalibrationMetric, number][]) {
@@ -88,7 +90,9 @@ function evaluatePlayer(
         continue;
       }
       const distinctSpecialty = specialty && item.archetype !== opponent?.archetype;
-      const canPair = Boolean(rival && !mine.absoluteOnly && !distinctSpecialty);
+      // Opponent gold and XP already appear in the shared-frame comparison.
+      const personalFarm = laning && (metric === 'laneGold' || metric === 'laneXp');
+      const canPair = Boolean(rival && !mine.absoluteOnly && !distinctSpecialty && !personalFarm);
       const differentBasis = canPair && rival?.basis !== mine.basis;
       const expectsPair = canPair && !differentBasis;
       const baseline = mine.expected * (calibration?.baselines?.[metric] ?? 1);
@@ -125,7 +129,22 @@ function evaluatePlayer(
   }
 
   const core = item.role ? CORE_WEIGHTS[item.role] : UNRESOLVED_WEIGHTS;
-  scoreGroup(core, item.archetype ? 1 - SPECIALTY_WEIGHT : 1, false);
+  const budget = item.archetype ? 1 - SPECIALTY_WEIGHT : 1;
+  scoreGroup(laning?.core ?? core, budget, false);
+  if (laning && development) {
+    const weight = laning.lead * budget;
+    const { value, known, missing } = development;
+    raw[0] += weight * (value - missing);
+    raw[1] += weight * value;
+    raw[2] += weight * (value + missing);
+    coverage += weight * known;
+    availableWeight -= weight * Math.max(0, 1 - known - missing);
+    dimensions.push({
+      key: 'laneLead', label: '对线发育', weight, absolute: null, laneAdvantage: known ? value : null,
+      contribution: weight * value, ourValue: null, enemyValue: null, unit: '',
+      evidence: known ? 'paired' : 'missing',
+    });
+  }
   if (item.archetype) scoreGroup(SPECIALTY_WEIGHTS[item.archetype], SPECIALTY_WEIGHT, true);
   const adjust = (range: Range) => range.map((score) =>
     clamp(score * (calibration?.scale ?? 1) + (calibration?.offset ?? 0))) as Range;
@@ -234,7 +253,9 @@ function normalized(points: Point[], won: boolean, trace?: { factor: number; tea
       const a = points[i]!;
       const b = points[j]!;
       const lower = a.raw >= b.raw ? b : a;
-      const weakness = clamp(((won ? .16 : -.04) - lower.absolute) / (won ? .51 : .44), 0, 1);
+      // A winner who met their own role baseline can lose at most 15
+      // points on average. Preserve the same maximum for a deep deficit.
+      const weakness = clamp(won ? -lower.absolute / .35 : (-.04 - lower.absolute) / .44, 0, 1);
       // Limit gains at the source of each symmetric transfer, never by
       // clipping a final score. This preserves both the mean and rank bounds.
       const higher = a.raw >= b.raw ? a : b;
@@ -465,13 +486,15 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
     [...ours, ...theirs].some((p) => !p.role);
   const comparable = knownTeams && !roleConflict && match.mapId === 11 &&
     match.players.every(p => p.participantIdKnown !== false && p.participantId > 0);
+  const windows = comparable ? laneWindows(match) : [];
   const rated = ours.map(item => {
     const opponent = item.role ? theirs.find(p => p.role === item.role) : undefined;
     const pair = comparable && item.role && opponent
       ? questPair(match, item.player, opponent.player, item.role, options.quests) : undefined;
     const lane = comparable && item.role && opponent
-      ? laneEvidence(match, roles, item.player, opponent.player, item.role) : undefined;
-    return { ...evaluatePlayer(item, opponent, options, omissions, pair), lane };
+      ? laneEvidence(match, roles, item.player, opponent.player, item.role, windows) : undefined;
+    const development = item.role && LANING_WEIGHTS[item.role] ? laneDevelopment(windows, lane) : undefined;
+    return { ...evaluatePlayer(item, opponent, options, omissions, pair, development), lane };
   });
   const won = match.ourTeamId === match.winningTeamId;
   const trace = rated.map(() => ({ factor: 0, team: 0 }));
@@ -519,6 +542,7 @@ export function scoreMatch(match: MatchSnapshot, options: ScoringOptions = {}): 
       laneAdvantage: dimensions.reduce((sum, d) => sum + (d.laneAdvantage ?? 0) * d.weight, 0),
       projection: {
         pointsPerUnit: factor, pairWeight: PAIR_WEIGHT, teamPoints: team,
+        ...(won && p.absolute[1] >= 0 && { winFloor: true }),
         calibrationPoints: (p.raw[1] - rawBeforeCalibration) * factor,
       },
       dimensions, reasons: reasons.length ? reasons : ['各维度接近分路基准'],

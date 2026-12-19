@@ -153,7 +153,9 @@ export function NightSettings({ config, locked, players, openingReady, kook, tok
       <Switch label="锁单后自动复制微信战报" disabled={locked} checked={config.copyToClipboard}
         onChange={(copyToClipboard) => onApply({ ...config, copyToClipboard })} />
       <details className="method">
-        <summary>频繁阵亡和输出辅助怎么算？</summary>
+        <summary>对线发育、队内换算和频繁阵亡怎么算？</summary>
+        <p>上单、中单和 AD 按 10、14 分钟的经济、经验与补刀差计算对线发育。任务时间缺失时，发育差仍计分。下路伤害转化参考值随时长和英雄职责调整。</p>
+        <p>自动分队内均分 100。胜局个人综合表现达到分路基准时，自动分最低 85 分。AI 调整另算。</p>
         <p>每 10 分钟阵亡超过 3 次后递进扣分，达到 4 次时自动分最高 115。坦克前排、开团硬辅、节奏工具野的两条线分别为 3.5 和 4.5 次。短于 20 分钟的对局按 20 分钟折算这两条线。</p>
         <p>输出辅助的伤害占比与伤害转化合计占 9.8%，更看重视野、控制与参团。</p>
         <p>分线任务单独比较同位置的完成时间。相差 30 秒内不计分，差 3 分 30 秒达到上限，单项最多约 4 分。物品变化要经房主核实，时间缺失不补零。前期经济差、经验差和阵亡地点可在个人明细核对。</p>

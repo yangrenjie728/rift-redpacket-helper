@@ -1,6 +1,11 @@
 .quest-panel, .lane-facts { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; font-size: 14px; }
 .quest-panel .spread { flex-wrap: wrap; gap: 8px; }
 .quest-panel .fine-print { font-weight: 400; }
+.lane-leads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.lane-leads b { margin-right: 3px; }
+.lane-leads button { flex: 1; color: var(--text); background: var(--surface); font-variant-numeric: tabular-nums; border: 1px solid var(--line); padding: 8px 5px; border-radius: 9px; white-space: nowrap; }
+.lane-leads button:hover { border-color: var(--gold); }
+@media (max-width: 460px) { .lane-leads b { width: 100%; } }
 .quest-panel small, .lane-facts small { color: var(--muted); line-height: 1.55; font-size: 12px; }
 .quest-panel .lane-alert { color: var(--gold-ink); background: var(--gold-soft); padding: 9px 12px; text-align: left; border-radius: 9px; border: none; }
 .quest-roles, .quest-pair { display: grid; gap: 6px; grid-template-columns: repeat(5, minmax(0, 1fr)); }

@@ -41,6 +41,15 @@ const DAMAGE_SHARE: Record<Role, number> = {
   TOP: .20, JUNGLE: .18, MIDDLE: .23, BOTTOM: .25, UTILITY: .12,
 };
 
+// Fixed before looking at the result. A short win gives a carry less time
+// to turn a large item lead into damage. Keep the original 30+ minute anchor.
+export function damageReference(role: Role, archetype: Archetype | undefined, minutes: number) {
+  if (role === 'UTILITY') return archetype === 'mage_carry' ? 1.35 : 1.02;
+  if (role !== 'BOTTOM') return 1.6;
+  const base = 1.35 + .45 * clamp((minutes - 20) / 10, 0, 1);
+  return archetype === 'utility_marksman' ? base * .95 : base;
+}
+
 export function teamContext(match: MatchSnapshot, players: MatchPlayer[]) {
   const completeSum = (field: 'damageToChampions' | 'damageTaken') => {
     const values = players.map((p) => valid(p.stats[field]));
@@ -175,13 +184,14 @@ export function buildMetrics(
       ...(team.totalDamage === null && reportedDamageShare !== null ? { valueBounds: [0, 1] } : {}),
     }, 1),
     damageEfficiency: metric('输出效率 · 伤害/经济', damage === null || gold === null || gold === 0 ? null :
-      damage / gold, archetype === 'mage_carry' ? 1.35 : role === 'UTILITY' ? 1.02 : role === 'BOTTOM' ? 1.8 : 1.6, '伤害/经济'),
+      damage / gold, damageReference(role, archetype, minutes), '伤害/经济'),
     tower: metric('推塔贡献', tower === null ? null : Math.log1p(Math.min(won ? 260 : 320, tower) / 75),
       Math.log1p((role === 'BOTTOM' ? 112 : 100) / 75), '伤害/分钟', { reference: b => Math.expm1(b) * 75, raw: tower },
       Math.log1p((won ? 260 : 320) / 75)),
     goldRate: metric('经济积累', rate(gold), GOLD_RATE[role], '金币/分钟'),
     laneGold: metric('对线阶段经济', phase.gold, GOLD_RATE[role] * phaseMinutes, '金币'),
-    laneXp: metric('对线阶段经验', phase.xp, 465 * phaseMinutes, '经验'),
+    // The bottom carry shares experience with a support during laning.
+    laneXp: metric('对线阶段经验', phase.xp, (role === 'BOTTOM' ? 360 : 465) * phaseMinutes, '经验'),
     vision: metric('视野控图', vision === null ? null : Math.min(vision, role === 'UTILITY' ? 3 : 1.7),
       role === 'UTILITY' ? 1.70 : role === 'JUNGLE' ? .94 : .65, '视野分/分钟', { raw: vision }, role === 'UTILITY' ? 3 : 1.7),
     wardsKilled: metric('排眼', rate(s.wardsKilled, 10), 1.5, '眼/10 分钟'),

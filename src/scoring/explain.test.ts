@@ -10,7 +10,7 @@ import { evaluateMatch, resolveArbitration } from '../billing';
 import { createNotifier, nightLedgerToPlainText } from '../notifier';
 import { wechatReport } from '../notifier/wechat';
 
-test('V2 逐项、校准和队内换算严格加回终分，原始分差未变', () => {
+test('V2 逐项、校准和队内换算严格加回终分，面板样本按胜局新规则复算', () => {
   for (const snapshot of [scoringExample(), createSyntheticPanelSnapshot(), structuredClone(mock) as MatchSnapshot]) {
     for (const won of [true, false]) {
       snapshot.winningTeamId = won ? 100 : 200;
@@ -35,7 +35,11 @@ test('V2 逐项、校准和队内换算严格加回终分，原始分差未变',
     }
   }
   const panel = scoreMatch(createSyntheticPanelSnapshot(), { allowStructuralPanelFallback: true });
-  assert.deepEqual(panel.scores.map(p => p.normalizedScore), [70.3, 75.9, 119.7, 107.3, 126.8]);
+  assert.deepEqual(panel.scores.map(p => p.normalizedScore), [79.2, 77.8, 114.5, 106.8, 121.7]);
+  const previous = createSyntheticPanelSnapshot();
+  previous.players[1]!.stats.deaths = 5;
+  const replay = scoreMatch(previous, { allowStructuralPanelFallback: true });
+  assert.deepEqual(replay.scores.map(p => p.normalizedScore), [77.8, 85.6, 112.4, 104.7, 119.5]);
 });
 
 test('反算面板基准单位，个人专长与同名基础项合并，缺失不当零分，旧卡不造明细', () => {

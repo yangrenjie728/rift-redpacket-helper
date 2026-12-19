@@ -14,7 +14,7 @@ export function scoringExample(): MatchSnapshot {
   snapshot.winningTeamId = snapshot.ourTeamId;
   snapshot.durationMs = 30 * 60_000;
   const names = ['山风', '橘子汽水', '小满', '阿北', '野生蘑菇'];
-  const kills = [3, 3, 9, 8, 2], deaths = [5, 5, 1, 3, 1], assists = [6, 8, 12, 8, 22];
+  const kills = [3, 3, 9, 8, 2], deaths = [6, 7, 1, 3, 1], assists = [6, 8, 12, 8, 22];
   snapshot.players.forEach((player, i) => {
     const s = player.stats;
     // Simulate a server that omitted both protection columns.

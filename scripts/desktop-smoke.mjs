@@ -47,7 +47,19 @@ async function exercise(players) {
           gameId: game, gameCreation: Date.now(), gameDuration: 1800, mapId: 11, gameMode: 'CLASSIC',
           queueId: 440, participants: players, teams: [{ teamId: 100, win: true }, { teamId: 200, win: false }],
         };
-        if (path.includes('timelines/') || path.endsWith('/timeline')) return null;
+        if (path.includes('timelines/') || path.endsWith('/timeline')) {
+          if (game !== 701) return null;
+          // This provider has minute frames but no role quest events.
+          return { frames: [10, 14].map(minute => ({
+            timestamp: minute * 60000,
+            participantFrames: Object.fromEntries(players.map(p => {
+              const carry = p.teamPosition === 'BOTTOM' && p.teamId === 100;
+              return [p.participantId, { participantId: p.participantId,
+                totalGold: 360 * minute + (carry ? 1300 : 0), xp: 365 * minute + (carry ? 800 : 0),
+                minionsKilled: 6 * minute + (carry ? 20 : 0) }];
+            })),
+          })) };
+        }
       }
       unexpected.push(cmd);
       throw Error('unexpected bridge call');
@@ -143,6 +155,24 @@ async function exercise(players) {
   await click('返回高级与演练');
   check(document.querySelector('.advanced').open && !clipboardWrites, 'exercise affected a pending review');
   await click('返回复核');
+  await until(() => document.querySelectorAll('.lane-leads button').length === 3, 'lane evidence buttons');
+  const ad = document.querySelector('.lane-leads button[aria-label^="查看AD"]');
+  check(ad?.textContent.includes('+'), 'leading carry has no visible lane points');
+  ad.click();
+  await see('任务项未计分');
+  await see('补刀 +20');
+  check(document.querySelector('.quest-roles button[aria-pressed=true]')?.textContent.includes('AD'), 'wrong lane selected');
+  check(!document.querySelector('.quest-pair input'), 'read-only evidence opened an editor');
+  document.querySelector('.quest-panel button[aria-expanded=true]').click();
+  const carryPanel = document.querySelectorAll('.score-toggle')[3];
+  carryPanel.click();
+  const detail = document.getElementById(carryPanel.getAttribute('aria-controls'));
+  await until(() => carryPanel.getAttribute('aria-expanded') === 'true', 'open AD detail');
+  check(detail.innerText.includes('自动分最低 85 分'), 'missing baseline protection');
+  check(detail.querySelector('.metric-table').textContent.includes('对线发育'), 'missing lane breakdown');
+  detail.querySelector('.breakdown .method summary').click();
+  await see('下路经验按双人线计算');
+  carryPanel.click();
   await click('核对时间');
   await click('补录双方时间');
   const inputs = document.querySelectorAll('.quest-pair input');
@@ -200,7 +230,7 @@ try {
   if (!stdout.includes('<body>SMOKE_OK</body>')) {
     throw Error(stdout.match(/<body>(SMOKE_FAIL [^<]*)/)?.[1] ?? 'UI check did not finish');
   }
-  console.log('Passed: example return, settings drafts, draft join, quest confirmation, queue, in-game navigation, local trial, no unexpected calls.');
+  console.log('Passed: example return, settings drafts, draft join, lane comparison, win floor, quest confirmation, queue, in-game navigation, local trial, no unexpected calls.');
 } finally {
   if (dirname(resolve(temp)) === resolve(tmpdir()) && basename(temp).startsWith('rift-ui-test-')) {
     await rm(temp, { recursive: true, force: true, maxRetries: 4 });

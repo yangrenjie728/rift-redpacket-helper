@@ -102,7 +102,9 @@ export function buildPlayContext(snapshot: MatchSnapshot, score: PlayerScore, no
   ] : [];
   if (score.deathRisk) summary.push('自动分已计入频繁阵亡。' + deathRiskNote(score));
   if (score.roleQuest || score.laneEvidence) {
-    summary.push('对线差值和阵亡仅供核实。' + (score.roleQuest ? '任务差已计入。' : '任务时间不足。') +
+    const growth = score.dimensions?.some(d => d.key === 'laneLead' && d.laneAdvantage !== null);
+    summary.push((growth ? '本人对线发育差已计入，勿重复计分。' : '对线差值仅供核实。') +
+      (score.roleQuest ? '任务差已计入。' : '任务时间不足。') +
       '技能来源数不等于命中数，不能据此认定责任。', ...laneSummary(score));
   }
   const limited = partial || summary.length + periods.length + events.length > 75;

@@ -82,6 +82,8 @@ export interface PlayerScore extends MatchPlayerRef {
     pairWeight: number;
     calibrationPoints: number;
     teamPoints: number;
+    /** Won and at/above the personal role baseline before team comparison. */
+    winFloor?: boolean;
   };
   reasons?: string[];
   roleKnown?: boolean;

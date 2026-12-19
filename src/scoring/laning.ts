@@ -71,23 +71,63 @@ function difference(frame: TimelineFrame, mine: MatchPlayer, enemy: MatchPlayer,
 
 type Kill = Extract<TimelineEvent, { type: 'championKill' }>;
 
-/** Same-frame comparisons, no interpolation or attribution of fault. Death
- * and economy already have scoring dimensions, so these facts are context. */
+// Select once for both teams. Never compare observations from different
+// frames, resolve a tie by player performance, or use the final scoreboard.
+export function laneWindows(match: MatchSnapshot) {
+  const windows = [];
+  for (const target of [600_000, 840_000]) {
+    if (!match.timeline || target > match.durationMs) continue;
+    const distance = (f: TimelineFrame) => Math.abs(f.timestampMs - target);
+    const points = match.timeline.frames.filter(f => f.timestampMs <= match.durationMs && distance(f) <= 15_000)
+      .sort((a, b) => distance(a) - distance(b));
+    const frame = points[0];
+    if (!frame || (points[1] && distance(points[1]) === distance(frame))) continue;
+    windows.push({ frame, target });
+  }
+  return windows;
+}
+
+const growth = [
+  ['gold', 'totalGold', .50, 1400],
+  ['xp', 'experience', .30, 1100],
+  ['cs', 'minionsKilled', .20, 25],
+] as const;
+
+/** A single bounded, signed comparison. Omitted terms stay neutral. Only
+ * gaps in a field available to other players create settlement uncertainty. */
+export function laneDevelopment(windows: ReturnType<typeof laneWindows>, evidence?: LaneEvidence) {
+  let value = 0;
+  let known = 0;
+  let missing = 0;
+  for (const { frame, target } of windows) {
+    const diff = evidence?.frames.find(row => row.timestampMs === frame.timestampMs);
+    const timeWeight = target === 600_000 ? .35 : .65;
+    for (const [key, field, fraction, scale] of growth) {
+      const delta = diff?.[key];
+      const weight = timeWeight * fraction;
+      if (delta !== undefined) {
+        value += weight * Math.tanh(delta / (scale * target / 840_000));
+        known += weight;
+      } else if (frame.participants.some(p => {
+        const v = p[field];
+        return v != null && Number.isFinite(v) && v >= 0;
+      })) missing += weight;
+    }
+  }
+  return known || missing ? { value, known, missing } : undefined;
+}
+
+/** The support's carry and deaths are context only. */
 export function laneEvidence(
   match: MatchSnapshot, roles: RoleAssignments, player: MatchPlayer, opponent: MatchPlayer, role: Role,
+  windows = laneWindows(match),
 ): LaneEvidence | undefined {
   if (!match.timeline) return;
   const frames: LaneEvidence['frames'] = [];
   const carry = role === 'UTILITY' && match.players.find(p => p.teamId === player.teamId && roles[p.playerId] === 'BOTTOM');
   const rival = role === 'UTILITY' && match.players.find(p => p.teamId !== player.teamId && roles[p.playerId] === 'BOTTOM');
   const hasValue = (d: LaneDifference) => d.gold !== undefined || d.xp !== undefined || d.cs !== undefined;
-  for (const target of [600_000, 840_000]) {
-    if (target > match.durationMs) continue;
-    const distance = (f: TimelineFrame) => Math.abs(f.timestampMs - target);
-    const points = match.timeline.frames.filter(f => f.timestampMs <= match.durationMs && distance(f) <= 15_000)
-      .sort((a, b) => distance(a) - distance(b));
-    const frame = points[0];
-    if (!frame || points[1]?.timestampMs === frame.timestampMs) continue;
+  for (const { frame } of windows) {
     const own = difference(frame, player, opponent, role);
     const ad = carry && rival && difference(frame, carry, rival, 'BOTTOM');
     if (hasValue(own) || (ad && hasValue(ad))) {

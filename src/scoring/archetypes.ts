@@ -5,7 +5,7 @@ export const ARCHETYPE_LABELS = {
   tank_frontline: '坦克前排', split_fighter: '分推战士', ranged_specialist: '远程功能',
   carry_jungle: '野核', utility_tank_jungle: '节奏工具野',
   control_mage: '控制法师', assassin_roam: '游走刺客', utility_mid: '功能中单',
-  marksman_carry: '持续输出',
+  marksman_carry: '持续输出', utility_marksman: '功能射手',
 } as const;
 export type Archetype = keyof typeof ARCHETYPE_LABELS;
 
@@ -42,9 +42,10 @@ export const HERO_ARCHETYPES: Record<Role, Partial<Record<Archetype, readonly st
     utility_mid: ['Galio', 'Twisted Fate', 'Lissandra', 'Karma', 'Seraphine', 'Malzahar', 'Annie'],
   },
   BOTTOM: {
-    marksman_carry: ['Jinx', 'Ashe', 'Caitlyn', "Kai'Sa", 'Aphelios', 'Jhin', 'Ezreal', 'Lucian',
+    utility_marksman: ['Ashe', 'Jhin', 'Senna'],
+    marksman_carry: ['Jinx', 'Caitlyn', "Kai'Sa", 'Aphelios', 'Ezreal', 'Lucian',
       'Sivir', 'Varus', 'Xayah', 'Tristana', 'Vayne', 'KogMaw', 'Twitch', 'Samira', 'Zeri',
-      'Draven', 'Nilah', 'Smolder', 'Miss Fortune', 'Kalista', 'Senna', 'Corki', 'Yunara'],
+      'Draven', 'Nilah', 'Smolder', 'Miss Fortune', 'Kalista', 'Corki', 'Yunara'],
   },
 };
 

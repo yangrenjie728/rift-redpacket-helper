@@ -6,6 +6,9 @@ import { evaluateMatch, resolveArbitration } from '../billing';
 import { resolveMatchRoles } from './roles';
 import { protectionRoles } from './protection';
 import { deathCost, deathRisk } from './death-risk';
+import { damageReference } from './metrics';
+import { laneWindows } from './laning';
+import { buildPlayContext } from '../ui/runtime/play-context';
 import { deathRiskNote, explainScore, metricReading, scoreHighlights } from './explain';
 import { createSyntheticPanelSnapshot } from '../../fixtures/panel-only-sample';
 import {
@@ -253,6 +256,153 @@ function bill(match: MatchSnapshot) {
     scored: scoreMatch(match), consecutiveLossesBefore: 0, config: AppConfigSchema.parse({}),
   });
 }
+
+function bottomLaneGame() {
+  const match = completeMatch(true, 25);
+  const late = match.timeline!.frames[1]!;
+  late.participants.forEach((p, i) => {
+    p.minionsKilled = 90;
+    if (i % 5 === 3) Object.assign(p, { totalGold: 4900, experience: 4700 });
+  });
+  const early = structuredClone(late);
+  early.timestampMs = 600_000;
+  for (const p of early.participants) Object.assign(p, { minionsKilled: 60, totalGold: 3400, experience: 3100 });
+  match.timeline!.frames.splice(1, 0, early);
+  const ad = setStats(match, 'BOTTOM', { kills: 9, deaths: 4, assists: 6, damageToChampions: 18100,
+    goldEarned: 12600, crowdControlSeconds: 25, turretDamage: 4400 });
+  ad.champion = 'Jhin';
+  setStats(match, 'BOTTOM', { kills: 2, deaths: 6, assists: 4, damageToChampions: 10700,
+    goldEarned: 8800 }, 200).champion = 'Viktor';
+  rebuildFightTimeline(match);
+  function takeLead() {
+    Object.assign(early.participants[3]!, { totalGold: 3900, experience: 3500, minionsKilled: 74 });
+    Object.assign(late.participants[3]!, { totalGold: 6400, experience: 5660, minionsKilled: 112 });
+  }
+  return { match, ad, early, late, takeLead };
+}
+
+test('下路基准随时长连续变化，功能射手按位置匹配，个人专长和校准只用一次', () => {
+  for (const [time, expected] of [[10, 1.35], [20, 1.35], [25, 1.575], [30, 1.8], [60, 1.8]] as const) {
+    assert.ok(Math.abs(damageReference('BOTTOM', 'marksman_carry', time) - expected) < 1e-9);
+    assert.ok(Math.abs(damageReference('BOTTOM', 'utility_marksman', time) - expected * .95) < 1e-9);
+    assert.equal(damageReference('UTILITY', 'mage_carry', time), 1.35);
+    assert.equal(damageReference('MIDDLE', 'control_mage', time), 1.6);
+  }
+  const { match, ad } = bottomLaneGame();
+  const first = rateRole(match, 'BOTTOM');
+  assert.equal(first.archetype, '功能射手');
+  assert.equal(first.dimensions!.find(d => d.key === 'laneXp')!.referenceValue, 5040);
+  assert.equal(rateRole(match, 'TOP').dimensions!.find(d => d.key === 'laneXp')!.referenceValue, 6510);
+  for (const name of ['Champion#202', 'Ashe', 'Senna']) {
+    ad.champion = name;
+    const rated = scoreMatch(match, { roleCalibration: { BOTTOM: { baselines: { damageEfficiency: .9 } } } });
+    const p = rated.scores[3]!;
+    assert.equal(p.archetype, first.archetype);
+    const item = explainScore(p)!.items.find(i => i.key === 'damageEfficiency')!;
+    assert.equal(item.dimensions.length, 2);
+    assert.ok(item.dimensions.every(d => Math.abs(d.referenceValue! - 1.575 * .95 * .9) < 1e-9));
+    assert.ok(p.dimensions!.some(d => d.key === 'cc-specialty'));
+  }
+  ad.champion = 'Jinx';
+  assert.equal(rateRole(match, 'BOTTOM').archetype, '持续输出');
+  setStats(match, 'UTILITY', {}).champion = 'Ashe';
+  assert.equal(rateRole(match, 'UTILITY').archetype, '输出辅助');
+});
+
+test('无任务时对线发育仍按 10 和 14 分钟差距计分，同一差距不会在经济、经验中重复奖励', () => {
+  const { match, early, late, ad, takeLead } = bottomLaneGame();
+  const original = rateRole(match, 'BOTTOM');
+  const reading = () => rateRole(match, 'BOTTOM').dimensions!.find(d => d.key === 'laneLead')!;
+  assert.equal(reading().contribution, 0);
+  for (const [key, scale, fraction] of [['totalGold', 1400, .5], ['experience', 1100, .3], ['minionsKilled', 25, .2]] as const) {
+    const their = late.participants[8]!;
+    const saved = their[key]!;
+    their[key] = saved - scale;
+    const value = reading().contribution;
+    assert.ok(Math.abs(value - .72 * .13 * .65 * fraction * Math.tanh(1)) < 1e-10);
+    their[key] = saved + scale;
+    assert.equal(reading().contribution, -value);
+    their[key] = saved;
+    early.participants[8]![key]! -= 10;
+    assert.ok(reading().contribution > 0);
+    early.participants[8]![key]! += 10;
+  }
+  takeLead();
+  const rated = scoreMatch(match);
+  assert.equal(rated.billingEligibility?.eligible, true);
+  const p = rated.scores[3]!;
+  assert.ok(p.normalizedScore > original.normalizedScore && p.normalizedScore >= 85);
+  assert.equal(p.roleQuest, undefined);
+  assert.ok(!p.dimensions!.some(d => d.key === 'roleQuest'));
+  for (const player of rated.scores) {
+    assert.ok(Math.abs(player.dimensions!.reduce((n, d) => n + d.weight, 0) - 1) < 1e-9);
+    const lead = player.dimensions!.find(d => d.key === 'laneLead');
+    assert.equal(Boolean(lead), ['TOP', 'MIDDLE', 'BOTTOM'].includes(player.role));
+    if (lead) assert.ok(player.dimensions!.filter(d => ['laneGold', 'laneXp'].includes(d.key))
+      .every(d => d.laneAdvantage === null));
+  }
+  const e = explainScore(p)!;
+  const lead = e.items.find(i => i.key === 'laneLead')!;
+  assert.equal(lead.laneTenths, lead.tenths);
+  assert.ok(lead.tenths > 0);
+  assert.match(buildPlayContext(match, p, '核实').events.join(' '), /对线发育差已计入/);
+  ad.roleQuest = { role: 'BOTTOM', source: 'panel', timestampMs: 600000 };
+  assert.deepEqual(rateRole(match, 'BOTTOM'), p);
+  match.players[8]!.roleQuest = { role: 'BOTTOM', source: 'timeline', timestampMs: 810000 };
+  const paired = rateRole(match, 'BOTTOM');
+  assert.equal(paired.dimensions!.filter(d => d.key === 'roleQuest').length, 1);
+  assert.equal(reading().contribution, lead.dimensions[0]!.contribution);
+  assert.equal(paired.absoluteScore, p.absoluteScore);
+  assert.ok(paired.normalizedScore >= p.normalizedScore);
+});
+
+test('同帧对线只用唯一有效数据，缺项可能跨 80 或 115 时阻断结算', () => {
+  const { match, ad, early, late } = bottomLaneGame();
+  const opponent = late.participants[8]!;
+  setStats(match, 'TOP', { deaths: 8, damageToChampions: 7000, assists: 3 });
+  for (const [deaths, damage, boundary] of [[4, 30000, 115], [9, 17000, 80]] as const) {
+    ad.stats.deaths = deaths;
+    ad.stats.damageToChampions = damage;
+    opponent.totalGold = 3000;
+    const high = scoreMatch(match);
+    opponent.totalGold = 7300;
+    const low = scoreMatch(match);
+    assert.ok(high.billingEligibility?.eligible && low.billingEligibility?.eligible);
+    assert.ok(high.scores[3]!.normalizedScore > boundary && low.scores[3]!.normalizedScore < boundary);
+    opponent.totalGold = null;
+    const missing = bill(match);
+    assert.match(missing.scored.billingEligibility!.reasons.join(' '), /缺项上下界/);
+    assert.equal(missing.lockedCard?.totalPoolYuan, 0);
+  }
+  late.participants.push({ ...opponent, totalGold: 1 });
+  assert.ok(!rateRole(match, 'BOTTOM').laneEvidence?.frames.some(f => f.timestampMs === 840000));
+  early.timestampMs = 585000;
+  match.timeline!.frames.push({ ...early, timestampMs: 615000 });
+  assert.deepEqual(laneWindows(match).map(w => w.target), [840000]);
+  late.timestampMs = 855001;
+  assert.deepEqual(laneWindows(match), []);
+  assert.ok(!rateRole(match, 'BOTTOM').dimensions?.some(d => d.key === 'laneLead'));
+});
+
+test('胜局达标者不会因队友强势跌出安全区，自动分合计 500，AI 复核独立生效', () => {
+  const { match, ad, takeLead } = bottomLaneGame();
+  takeLead();
+  for (const role of ['TOP', 'JUNGLE', 'MIDDLE', 'UTILITY'] as const) {
+    setStats(match, role, { deaths: 0, assists: 18, visionScore: 80, crowdControlSeconds: 80,
+      turretDamage: 8000, damageToChampions: 24500 });
+  }
+  rebuildFightTimeline(match);
+  const auto = scoreMatch(match);
+  assert.equal(auto.scores[3]!.normalizedScore, 85);
+  assert.equal(auto.scores.reduce((sum, p) => sum + Math.round(p.normalizedScore * 10), 0), 5000);
+  assert.ok(auto.scores.every(p => p.projection?.winFloor && p.normalizedScore >= 85 && p.normalizedScore <= 115));
+  assert.equal(bill(match).kind, 'peaceful');
+  const reviewed = scoreMatch(match, { reviews: new Map([[ad.playerId, { delta: -7, reason: '独立复核' }]]) });
+  assert.equal(reviewed.scores[3]!.normalizedScore, 78);
+  assert.deepEqual(reviewed.scores.filter(p => p.role !== 'BOTTOM'), auto.scores.filter(p => p.role !== 'BOTTOM'));
+  match.winningTeamId = 200;
+  assert.ok(scoreMatch(match).scores.every(p => !p.projection?.winFloor));
+});
 
 test('频繁阵亡按时长递进，短局按 20 分钟折算，三类前排有额外余量', () => {
   const stats = completeMatch().players[0]!.stats;
@@ -663,7 +813,7 @@ test('可靠 alive 帧确认队友提前复活时，不用复活估算误判孤�
   assert.ok(scoreMatch(match).highlights.some((h) => h.description.includes('脱节证据不足')));
 });
 
-test('P0-1 助攻辅 1/4/12 视野 83，删排眼降至 76.7 时不能错发 5 元，完整 80.1 发 2 元', () => {
+test('P0-1 达标辅助受保护，未达标时缺排眼可能跨 80 分就拦账，高光免死仍有效', () => {
   const match = completeMatch();
   setStats(match, 'TOP', { assists: 16, damageToChampions: 48000, deaths: 1 });
   setStats(match, 'BOTTOM', { kills: 15, assists: 10, deaths: 1, damageToChampions: 65000, turretDamage: 13000 });
@@ -672,11 +822,17 @@ test('P0-1 助攻辅 1/4/12 视野 83，删排眼降至 76.7 时不能错发 5 �
     damageSelfMitigated: 900, damageToChampions: 1000,
   });
   rebuildFightTimeline(match);
-  assert.equal(rateRole(match, 'UTILITY').normalizedScore, 80.1);
+  assert.equal(rateRole(match, 'UTILITY').normalizedScore, 85.9);
+  assert.equal(bill(match).kind, 'peaceful');
+  // The original 1/4/12 support now meets the personal baseline. Exercise
+  // the sensitive payment boundary with a weaker support and a clear carry.
+  setStats(match, 'TOP', { deaths: 3 });
+  support.stats.deaths = 6;
+  assert.equal(rateRole(match, 'UTILITY').normalizedScore, 80.7);
   const full = resolveArbitration(bill(match), { kind: 'useDefault' });
   assert.equal(full.payments.find((p) => p.payer.playerId === support.playerId)?.amountYuan, 2);
   support.stats.wardsKilled = null;
-  assert.equal(rateRole(match, 'UTILITY').normalizedScore, 76.7);
+  assert.equal(rateRole(match, 'UTILITY').normalizedScore, 75.5);
   const missing = bill(match);
   assert.equal(missing.lockedCard?.totalPoolYuan, 0);
   assert.match(missing.lockedCard?.evidenceNotice ?? '', /缺项上下界/);

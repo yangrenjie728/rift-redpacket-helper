@@ -60,7 +60,8 @@ export function explainScore(player: PlayerScore) {
     const [laneTenths] = apportion([lane, points[i]! - lane], tenths);
     return {
       key, label: LABELS[key as CalibrationMetric] ?? dims[0]!.label, dimensions: dims,
-      weight: dims.reduce((sum, d) => sum + d.weight, 0), tenths, laneTenths: key === 'roleQuest' ? tenths : laneTenths!,
+      weight: dims.reduce((sum, d) => sum + d.weight, 0), tenths,
+      laneTenths: key === 'roleQuest' || key === 'laneLead' ? tenths : laneTenths!,
       paired, counted: dims.some(d => d.absolute !== null || d.laneAdvantage !== null),
     };
   });
@@ -108,6 +109,7 @@ export function deathRiskNote({ deathRisk: risk }: PlayerScore) {
 }
 
 export function metricReading(item: ScoreItem, kind: 'own' | 'rival' | 'reference' = 'own') {
+  if (item.key === 'laneLead' && kind === 'own') return '经济 50% · 经验 30% · 补刀 20%';
   const d = item.dimensions[0]!;
   const value = kind === 'reference' ? d.referenceValue ?? null : kind === 'rival' ? d.enemyValue : d.ourValue;
   if (value === null) return '未提供';

@@ -11,13 +11,23 @@ import { ROLE_LABELS } from '../mock/adapter';
 const hero = (name: string) => championLabel(championName(name));
 const sources = { timeline: '时间轴', panel: '赛后面板', item: '物品变化 · 待核', review: '房主核对' };
 
+function developmentPoints(score: PlayerScore) {
+  return explainScore(score)?.items.find(i => i.key === 'laneLead' && i.counted)?.tenths;
+}
+
+const pointColor = (n: number) => n > 0 ? 'gain' : n < 0 ? 'deduction' : 'even';
+
 export function LaneFacts({ score }: { score: PlayerScore }) {
   const lines = laneSummary(score);
   if (!lines.length) return null;
   const deaths = score.laneEvidence?.deaths ?? [];
+  const lead = developmentPoints(score);
   return <div className="lane-facts">
     <strong>对线证据{deaths.length > 0 && ' · 前 14 分钟本线记录到 ' + deaths.length + ' 次阵亡'}</strong>
+    {lead !== undefined && <div>对线发育 <b className={pointColor(lead)}>{signed(lead)}</b>
+      <small>　10 分钟占 35%，14 分钟占 65%，缺项不补分</small></div>}
     {lines.map((line, i) => <span key={i}>{line}</span>)}
+    {lead !== undefined && !score.roleQuest && <small>缺少核实过的双方任务时间，任务项未计分。对线发育已单独计入。</small>}
     {deaths.length > 8 && <span>仅列出前 8 次</span>}
     {!!deaths.length && <small>按阵亡地点统计。技能来源按敌方英雄和技能槽去重，不代表命中次数。附近阵亡只看前后 15 秒、距离 2000 内，无法单独判断失误或牺牲。</small>}
   </div>;
@@ -60,6 +70,10 @@ export function LaneReview({ snapshot, scored, overrides, edits, disabled, onCha
     return [{ score, mine, enemy, own, rival, candidate }];
   });
   const count = rows.filter(r => r.score.roleQuest).length;
+  const leads = rows.flatMap(({ score }) => {
+    const points = developmentPoints(score);
+    return points === undefined ? [] : [{ score, points }];
+  });
   const hints = rows.filter(r => r.candidate);
   const pressure = [...rows].sort((a, b) =>
     (b.score.laneEvidence?.deaths.length ?? 0) - (a.score.laneEvidence?.deaths.length ?? 0))[0];
@@ -94,7 +108,15 @@ export function LaneReview({ snapshot, scored, overrides, edits, disabled, onCha
     </div>
     {!selected && <>
       <p className="fine-print">{hints.length ? hints.map(r => ROLE_LABELS[r.score.role]).join('、') + '有待核时间。' : ''}
-        {count < 5 ? '缺少双方完成时间的分路不计此项。可看回放补录。' : '同位置完成越早越有利，单项最多约 4 分。'}</p>
+        {count < 5 ? '缺时间只跳过任务项，可按回放补录。' : '同位置完成越早越有利，单项最多约 4 分。'}</p>
+      {leads.length > 0 && <div className="lane-leads">
+        <b>对线发育</b>
+        {leads.map(({ score: row, points }) => <button type="button" key={row.role}
+          aria-label={'查看' + ROLE_LABELS[row.role] + '对线发育 ' + signed(points)}
+          onClick={() => { setSelected(row.playerId); setMessage(''); }}>
+          {ROLE_LABELS[row.role]} <strong className={pointColor(points)}>{signed(points)}</strong> ›
+        </button>)}
+      </div>}
       {pressure && deaths >= 2 && <button type="button" className="lane-alert"
         onClick={() => setSelected(pressure.score.playerId)}>
         {hero(pressure.mine.champion)} · 前 14 分钟本线阵亡 {deaths} 次　看对位差 ›
@@ -141,7 +163,7 @@ export function LaneReview({ snapshot, scored, overrides, edits, disabled, onCha
         </>}
       </div>
       <LaneFacts score={score} />
-      <p className="fine-print">相差 30 秒内不加减分，之后逐渐增加，差 3 分 30 秒到顶，单项最多约 4 分。经济、经验和阵亡仅作对照，不再扣一次。</p>
+      <p className="fine-print">任务相差 30 秒内不加减分，差 3 分 30 秒到顶，单项最多约 4 分。阵亡地点和搭档的发育差只供复核。</p>
     </>}
   </section>;
 }
