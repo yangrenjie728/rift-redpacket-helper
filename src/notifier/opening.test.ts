@@ -38,6 +38,7 @@ test('开盘认领卡：5 人认领按钮自动拆成 4 + 1 两组 action-group�
   assert.ok(json.includes('(met)1001(met)'));
   assert.ok(json.includes('待认领'));
   assert.ok(json.includes('微躺 ¥2'));
+  assert.match(json, /低于 80 分为突破口，80 至不足 85 分为微躺.*超过 115 分可抢/);
 });
 
 test('小号自助认领：绑定新 puuid 保留历史大号（一人多号记忆）并原地 update 原卡', async () => {

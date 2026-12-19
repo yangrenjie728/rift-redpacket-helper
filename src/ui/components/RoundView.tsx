@@ -9,7 +9,7 @@ import { RoleFields } from './RolePicker';
 import { championLabel, ROLES, type ArbitrationDecision, type MatchSnapshot, type PlayerScore, type Role, type ScoredMatch, type VerdictCard } from '../../shared';
 import type { BillingDraft } from '../../billing';
 import type { VotingState } from '../../notifier';
-import { scoreBand } from '../mock/adapter';
+import { scoreBand } from '../../billing/bands';
 import type { ActiveRound } from '../runtime/session';
 
 export const SHORT_ROLE: Record<Role, string> = { TOP: '上', JUNGLE: '野', MIDDLE: '中', BOTTOM: '下', UTILITY: '辅' };

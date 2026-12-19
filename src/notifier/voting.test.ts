@@ -509,7 +509,7 @@ test('待投票卡说明 V2 触发线、当事人依据、通过后的流向及�
   const scored = {
     algorithmVersion: 'v2' as const,
     scores: mockVerdictCard().scoreBoard!.map((player, i) => ({
-      ...player, ...PLAYERS[i], normalizedScore: i === 3 ? 69.9 : 107.5,
+      ...player, ...PLAYERS[i], normalizedScore: i === 3 ? 79.9 : 105,
       reasons: i === 3 ? ['有效 KDA 扣分'] : player.reasons,
     })),
     highlights: [],
@@ -519,10 +519,10 @@ test('待投票卡说明 V2 触发线、当事人依据、通过后的流向及�
   }), f);
   assert.equal((await vote.start()).status, 'published');
   const body = (JSON.parse(f.calls[0]!.init.body) as { content: string }).content;
-  assert.match(body, /归一化分低于 70 · 有效 KDA 扣分/);
+  assert.match(body, /最终分低于 80 分 · 有效 KDA 扣分/);
   assert.match(body, /通过后 · AD 发 7 元 \/ 4 包，限其余四人抢/);
   assert.match(body, /五人评分与依据/);
-  assert.match(body, /AD · AD（Jinx） · 69.9 · 突破口/);
+  assert.match(body, /AD · AD（Jinx） · 79\.9 · 突破口/);
   assert.ok(body.length <= 8000);
 });
 

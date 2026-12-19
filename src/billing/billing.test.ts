@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import sample from '../shared/mock-match.json';
 import { scoreMatch } from '../scoring';
 import { compareMvp } from './rules';
+import { scoreBand } from './bands';
 import {
   AppConfigSchema,
   ROLES,
@@ -73,8 +74,8 @@ test('带飞局固定两档直接锁单，旧开关及过期请求不能改变�
   const draft = evaluateMatch({
     matchId: 'm3',
     won: true,
-    // p2(126) & p3(118) 收款；p1(78) 微躺 2 元，p5(68) 突破口 5 元
-    scored: makeScored([78, 126, 118, 110, 68]),
+    // p2(126) & p3(118) 收款；p1(80) 微躺 2 元，p5(68) 突破口 5 元
+    scored: makeScored([80, 126, 118, 108, 68]),
     config: AppConfigSchema.parse({ features: { mvpExemption: true } }),
     consecutiveLossesBefore: 2,
     nowMs: now,
@@ -101,7 +102,7 @@ test('带飞局固定两档直接锁单，旧开关及过期请求不能改变�
     nowMs: now,
   });
   assert.equal(singlePayerDraft.request, null);
-  assert.equal(singlePayerDraft.lockedCard?.totalPoolYuan, 2);
+  assert.equal(singlePayerDraft.lockedCard?.totalPoolYuan, 5);
   assert.equal(singlePayerDraft.lockedCard?.payments[0]?.payer.playerId, 'p5');
 });
 
@@ -128,12 +129,12 @@ test('高光免死金牌保底安全区：胜局不付款、败局不当战犯',
   assert.equal(lossImmune.lockedCard?.totalPoolYuan, 0);
 });
 
-test('败局优先级铁律：全场 <70 突破口优先于 >115 C 位孤身脱节，每局最多 1 次表决', () => {
+test('败局优先级铁律：全场 <80 突破口优先于 >115 C 位孤身脱节，每局最多 1 次表决', () => {
   const now = 2_000_000;
   const draft = evaluateMatch({
     matchId: 'm7',
     won: false,
-    scored: makeScored([104, 102, 124, 102, 68], {
+    scored: makeScored([104, 102, 124, 91, 79], {
       2: { hasImmunity: false, isolatedDeathAtMs: 1_900_000 },
     }),
     config: defaultConfig,
@@ -163,7 +164,7 @@ test('败局优先级铁律：全场 <70 突破口优先于 >115 C 位孤身脱�
   assert.deepEqual(expired.payments, []);
 });
 
-test('功过相抵局：无 <70 突破口但 >115 C 位孤身脱节，全票通过后其余 4 人各 1 元安慰包', () => {
+test('功过相抵局：无 <80 突破口但 >115 C 位孤身脱节，全票通过后其余 4 人各 1 元安慰包', () => {
   const draft = evaluateMatch({
     matchId: 'm8',
     won: false,
@@ -216,7 +217,7 @@ test('当晚总账单：统计胜负、头号慈善家、实际到账最大赢�
     evaluateMatch({
       matchId: 'g1',
       won: true,
-      scored: makeScored([78, 126, 118, 110, 68]),
+      scored: makeScored([80, 126, 118, 108, 68]),
       config: defaultConfig,
       consecutiveLossesBefore: 0,
       nowMs: 1000,
@@ -271,17 +272,44 @@ test('当晚总账单：统计胜负、头号慈善家、实际到账最大赢�
   );
 });
 
-test('固定档位精确覆盖 69.9、70.0、84.9、85.0、115.0、115.1', () => {
+test('固定档位精确覆盖 79.9、80.0、84.9、85.0、115.0、115.1', () => {
   const score = (scores: number[]) => evaluateMatch({
     matchId: 'boundary', won: true, scored: makeScored(scores),
     config: defaultConfig, consecutiveLossesBefore: 0,
   });
-  const draft = score([69.9, 70, 84.9, 85, 115.1]);
+  const draft = score([79.9, 80, 84.9, 85, 115.1]);
   const card = resolveArbitration(draft, { kind: 'useDefault' });
   assert.deepEqual(card.payments.map((p) => [p.payer.playerId, p.amountYuan]),
     [['p1', 5], ['p2', 2], ['p3', 2]]);
   assert.ok(card.payments.every((p) => p.eligibleRecipients[0]!.playerId === 'p5'));
-  assert.equal(score([69.9, 70, 84.9, 85, 115]).lockedCard?.totalPoolYuan, 0);
+  const noReceiver = score([79.9, 80, 84.9, 85, 115]).lockedCard!;
+  assert.equal(noReceiver.totalPoolYuan, 0);
+  assert.match(noReceiver.summary, /79\.9 进突破口线/);
+  assert.match(noReceiver.summary, /80\.0 进微躺线/);
+  assert.match(noReceiver.summary, /115\.0 未越过/);
+  assert.deepEqual([69.9, 70, 79.9, 80, 84.9, 85, 115, 115.1].map(n => scoreBand(n).label),
+    ['突破口', '突破口', '突破口', '微躺', '微躺', '安全区', '安全区', '大腿']);
+});
+
+test('败局 79.9 进入公审，80.0 不进。多名低分只审未免死的最低分，熔断优先', () => {
+  const loss = (first: number, second: number, immune = false, streak = 0) => evaluateMatch({
+    matchId: 'loss-boundary', won: false, config: defaultConfig, nowMs: 0, consecutiveLossesBefore: streak,
+    scored: makeScored([first, second, 110, 110, 280 - first - second], {
+      0: { hasImmunity: immune, isolatedDeathAtMs: null },
+    }),
+  });
+  const effort = loss(80, 84.9);
+  assert.equal(effort.kind, 'effort');
+  assert.match(effort.lockedCard!.summary, /低于 80 分/);
+  const disputed = loss(79.9, 80);
+  assert.equal(disputed.request?.subject.playerId, 'p1');
+  assert.equal(disputed.lockedCard, null);
+  assert.equal(resolveArbitration(disputed, { kind: 'useDefault' }, { nowMs: 1 }).totalPoolYuan, 0);
+  assert.equal(resolveArbitration(disputed, { kind: 'unanimousApproval' }, { nowMs: 1 }).totalPoolYuan, 5);
+  assert.equal(loss(79.9, 79).request?.subject.playerId, 'p2');
+  assert.equal(loss(75, 79, true).request?.subject.playerId, 'p2');
+  assert.equal(loss(75, 80, true).kind, 'effort');
+  assert.equal(loss(79.9, 80, false, 2).kind, 'fuse');
 });
 
 test('同分 MVP 与公审当事人按绝对表现、证据覆盖、稳定 ID 排序', () => {
@@ -297,7 +325,7 @@ test('同分 MVP 与公审当事人按绝对表现、证据覆盖、稳定 ID �
   scored.scores[1]!.evidenceCoverage = .95;
   scored.scores.reverse();
   assert.equal([...scored.scores].sort(compareMvp)[0]?.playerId, 'p2');
-  assert.equal(settle(true).lockedCard?.totalPoolYuan, 7);
+  assert.equal(settle(true).lockedCard?.totalPoolYuan, 10);
   const fourth = scored.scores.find((p) => p.playerId === 'p4')!;
   const fifth = scored.scores.find((p) => p.playerId === 'p5')!;
   Object.assign(fourth, { absoluteScore: 30, evidenceCoverage: .85 });

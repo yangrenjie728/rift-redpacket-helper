@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { championName } from '../../scoring/archetypes';
 import { championLabel, distinguishPlayer, type MatchSnapshot, type PlayAdjustment, type PlayerScore, type ScoredMatch } from '../../shared';
-import { ROLE_LABELS, scoreBand } from '../mock/adapter';
+import { BAND_SUMMARY, scoreBand } from '../../billing/bands';
+import { ROLE_LABELS } from '../mock/adapter';
 import { buildPlayContext, parseJudgment, reviewTimeline } from '../runtime/play-context';
 import { encodeEvidence } from '../runtime/replay-evidence';
 import { ReplayClip, type Evidence } from './ReplayClip';
@@ -171,7 +172,7 @@ function ReviewEditor({ snapshot, score, onChange, disabled, active, onHold }: O
         {answer.needsReview ? <strong>需要补充细节 · 暂不改分</strong> : <>
           <strong>建议 <span className={answer.delta > 0 ? 'gain' : answer.delta < 0 ? 'deduction' : ''}>
             {deltaLabel(answer.delta)} 分</span> · 采纳后 {scoreLabel(next)}</strong>
-          <span className="fine-print">低于 70 分为突破口，低于 85 分进入付款范围，高于 115 分进入收款范围。免死和结算规则仍生效。</span>
+          <span className="fine-print">{BAND_SUMMARY}败局优先公审未免死的最低分突破口，须全票通过。</span>
         </>}
         <p>{answer.reason}</p>
         <div className="actions">

@@ -73,6 +73,7 @@ async function exercise(players) {
     return width > 0 && height > 0 && button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   }
   await click('规则与连接');
+  await see('低于 80 分为突破口，80 至不足 85 分为微躺');
   const advanced = document.querySelector('details.advanced');
   advanced.querySelector('summary').click();
   const examples = [...advanced.querySelectorAll('button[data-scenario]')];
@@ -86,6 +87,20 @@ async function exercise(players) {
     await see('返回高级与演练');
     const back = document.querySelector('.scenario-nav button');
     check(onScreen(back) && !advanced.offsetWidth, 'example did not replace settings');
+    if (entry.dataset.scenario === 'carry') {
+      await see('参考奖池 ¥7');
+      const light = document.querySelector('.score-light .score-readout')?.textContent;
+      check(light?.includes('80.0') && light.includes('模拟 ¥2'), '80 must be the light tier');
+    }
+    if (entry.dataset.scenario === 'atonement') {
+      const low = document.querySelector('.score-heavy .score-readout')?.textContent;
+      check(low?.includes('79.0') && low.includes('突破口'), '79 must trigger a vote');
+      check(!document.querySelector('.payment-list'), 'no payment before a vote');
+      document.querySelector('.simulation input').click();
+      await see('共 ¥5 · 4 个包');
+      document.querySelector('.simulation input').click();
+      await until(() => !document.querySelector('.payment-list'), 'declined vote must waive payment');
+    }
     window.scrollTo(0, document.body.scrollHeight);
     await pause(100);
     check(onScreen(back), 'return button scrolled out of view');

@@ -4,6 +4,7 @@
  * 可用真实 ScoredMatch / VerdictCard / NightLedger 替换本文件与 SCENARIOS 数据源，
  * UI 组件不依赖本文件的实现细节。
  */
+import { BREAKTHROUGH_BELOW, RECEIVER_ABOVE, scoreBand } from '../../billing/bands';
 import sample from '../../shared/mock-match.json';
 import {
   ROLES,
@@ -102,7 +103,7 @@ export const SCENARIOS: DemoScenario[] = [
     flow: '带飞局 · 按分数直接结算',
     kind: 'carry',
     won: true,
-    scores: [78, 128, 121, 111, 62],
+    scores: [80, 128, 121, 109, 62],
     immune: [1],
     isolatedIndex: null,
     subjectIndex: null,
@@ -115,7 +116,7 @@ export const SCENARIOS: DemoScenario[] = [
   {
     id: 'offset',
     label: '功过相抵',
-    caption: '败 · >115 C 位终局孤身脱节，无 <70 突破口',
+    caption: `败 · >115 C 位终局孤身脱节，无低于 ${BREAKTHROUGH_BELOW} 分的突破口`,
     flow: '争议局 · 4/4 全票',
     kind: 'offset',
     won: false,
@@ -132,16 +133,16 @@ export const SCENARIOS: DemoScenario[] = [
   {
     id: 'atonement',
     label: '战犯公审',
-    caption: '败 · 全场 <70 分突破口，优先于终局争议',
+    caption: `败 · 低于 ${BREAKTHROUGH_BELOW} 分的突破口优先于终局争议`,
     flow: '争议局 · 4/4 全票',
     kind: 'atonement',
     won: false,
-    scores: [108, 112, 102, 66, 112],
+    scores: [105, 109, 101, 79, 106],
     immune: [],
     isolatedIndex: null,
     subjectIndex: 3,
     highlights: [
-      highlight(1_685_000, '28:05 模拟 AD 下路连续孤身深入，归一化 66 分成全场突破口'),
+      highlight(1_685_000, '28:05 模拟 AD 下路连续孤身深入，最终 79 分为突破口'),
       highlight(1_980_000, '33:00 按优先级铁律仅处理突破口，不连环批斗'),
     ],
     arbitration: 'vote',
@@ -178,13 +179,6 @@ export function effectiveScenario(scenario: DemoScenario, features: DemoFeatures
   return scenario;
 }
 
-export function scoreBand(score: number): { label: string; tone: 'up' | 'safe' | 'light' | 'heavy' } {
-  if (score > 115) return { label: '大腿', tone: 'up' };
-  if (score >= 85) return { label: '安全区', tone: 'safe' };
-  if (score >= 70) return { label: '微躺', tone: 'light' };
-  return { label: '突破口', tone: 'heavy' };
-}
-
 export function buildScoredMatch(scenario: DemoScenario, features: DemoFeatures): ScoredMatch {
   const scores: PlayerScore[] = ROLES.map((role, index) => ({
     ...ref(index),
@@ -214,19 +208,17 @@ export function buildArbitrationRequest(scenario: DemoScenario): ArbitrationRequ
 function carryPayments(scenario: DemoScenario, amounts: AppConfig['amounts']): RedPacketInstruction[] {
   const recipientIndices = scenario.scores
     .map((score, index) => ({ score, index }))
-    .filter(({ score }) => score > 115)
+    .filter(({ score }) => score > RECEIVER_ABOVE)
     .map(({ index }) => index);
-  const payerIndices = scenario.scores
-    .map((score, index) => ({ score, index }))
-    .filter(({ score }) => score < 85)
-    .map(({ index }) => index);
-  if (recipientIndices.length === 0 || payerIndices.length === 0) return [];
-  return payerIndices.map((index) => ({
-    payer: ref(index),
-    eligibleRecipients: refs(recipientIndices),
-    amountYuan: (scenario.scores[index] ?? 100) < 70 ? amounts.heavyYuan : amounts.lightYuan,
-    packetCount: recipientIndices.length,
-  }));
+  if (!recipientIndices.length) return [];
+  return scenario.scores.flatMap((score, index) => {
+    const { payment } = scoreBand(score);
+    if (!payment) return [];
+    return [{
+      payer: ref(index), eligibleRecipients: refs(recipientIndices),
+      amountYuan: amounts[payment], packetCount: recipientIndices.length,
+    }];
+  });
 }
 
 /** 四票通过后的账单：战犯赎罪 4 个包 / 功过相抵其余 4 人各 1 个安慰包。 */

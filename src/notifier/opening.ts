@@ -7,6 +7,7 @@
  *   （保留历史所有大号/小号映射，实现一人多号自动记忆）并原地 update 原卡。
  * - 房主随时可在桌面端调用 `overrideBinding` 兜底修正点错或频道不可用时的绑定。
  */
+import { BAND_SUMMARY } from '../billing/bands';
 import type { MatchPlayerRef, NightAmounts } from '../shared';
 import {
   escapeKMarkdown,
@@ -63,7 +64,7 @@ export function buildOpeningCardMessage(spec: OpeningCardSpec): KookCardMessage 
     },
     {
       type: 'section',
-      text: { type: 'plain-text', content: `今晚档位：${amountLine}` },
+      text: { type: 'plain-text', content: `今晚档位 ${amountLine}\n${BAND_SUMMARY}败局优先公审未免死的最低分突破口，须其余 4 人全票通过。` },
     },
     {
       type: 'section',

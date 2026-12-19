@@ -10,10 +10,10 @@ export function mockVerdictCard(): VerdictCard {
     won: true,
     algorithmVersion: 'v2',
     scoreBoard: [
-      { ...p('p-top', '演示上单'), role: ROLES[0], champion: 'Ornn', normalizedScore: 78, reasons: ['有效承伤扣分'] },
+      { ...p('p-top', '演示上单'), role: ROLES[0], champion: 'Ornn', normalizedScore: 80, reasons: ['有效承伤扣分'] },
       { ...p('p-jungle', '演示打野'), role: ROLES[1], champion: 'Vi', normalizedScore: 128, reasons: ['目标伤害加分'] },
       { ...p('p-mid', '演示中单'), role: ROLES[2], champion: 'Ahri', normalizedScore: 121, reasons: ['输出效率加分'] },
-      { ...p('p-ad', '演示 AD'), role: ROLES[3], champion: 'Jinx', normalizedScore: 111, reasons: ['推塔贡献加分'] },
+      { ...p('p-ad', '演示 AD'), role: ROLES[3], champion: 'Jinx', normalizedScore: 109, reasons: ['推塔贡献加分'] },
       { ...p('p-support', '演示辅助'), role: ROLES[4], champion: 'Leona', normalizedScore: 62, reasons: ['参团贡献扣分'] },
     ].map((player) => ({ ...player, hasImmunity: player.role === 'JUNGLE', isolatedDeathAtMs: null })),
     title: '双核带飞局 · 最终判决书',

@@ -6,6 +6,7 @@ import {
   AppConfigSchema, ROLES, type AppConfig, type MatchSnapshot, type PlayerStats,
   type Role, type ScoredMatch, type ScoringVersion, type VerdictCard,
 } from '../../src/shared';
+import { BREAKTHROUGH_BELOW, PAYER_BELOW, RECEIVER_ABOVE } from '../../src/billing/bands';
 import { evaluateMatch, resolveArbitration } from '../../src/billing';
 import { isDemonstrationSnapshot, validateFiveStackMatch } from '../../src/lcu';
 import { scoreMatch } from '../../src/scoring';
@@ -183,9 +184,9 @@ function roleStats(replays: Replay[]) {
     return {
       role, matches: scores.length, meanScore: average,
       stdDev: Math.sqrt(mean(scores.map((score) => (score - average) ** 2))),
-      above115: fraction(scores.filter((score) => score > 115).length, scores.length),
-      below85: fraction(scores.filter((score) => score < 85).length, scores.length),
-      below70: fraction(scores.filter((score) => score < 70).length, scores.length),
+      above115: fraction(scores.filter((score) => score > RECEIVER_ABOVE).length, scores.length),
+      below85: fraction(scores.filter((score) => score < PAYER_BELOW).length, scores.length),
+      below80: fraction(scores.filter((score) => score < BREAKTHROUGH_BELOW).length, scores.length),
     };
   });
 }
@@ -518,9 +519,9 @@ async function main() {
   for (const f of report.replayFields) {
     console.log(`  ${f.field.padEnd(25)} ${pct(f.ours)} / ${pct(f.enemy)} / ${pct(f.paired)}`);
   }
-  console.log('\n分路统计（样本 / 均分 / 标准差 / >115 / 85–115 / 70–<85 / <70） · 全部可复盘样本');
+  console.log(`\n分路统计（样本 / 均分 / 标准差 / >${RECEIVER_ABOVE} / ${PAYER_BELOW}–${RECEIVER_ABOVE} / ${BREAKTHROUGH_BELOW}–<${PAYER_BELOW} / <${BREAKTHROUGH_BELOW}） · 全部可复盘样本`);
   for (const [version, stats] of Object.entries(report.replayStats)) {
-    for (const s of stats) console.log(`  ${version.padEnd(5)} ${s.role.padEnd(7)} ${s.matches} / ${fixed(s.meanScore)} / ${fixed(s.stdDev)} / ${pct(s.above115)} / ${pct(s.matches ? 1 - s.above115 - s.below85 : 0)} / ${pct(s.below85 - s.below70)} / ${pct(s.below70)}`);
+    for (const s of stats) console.log(`  ${version.padEnd(5)} ${s.role.padEnd(7)} ${s.matches} / ${fixed(s.meanScore)} / ${fixed(s.stdDev)} / ${pct(s.above115)} / ${pct(s.matches ? 1 - s.above115 - s.below85 : 0)} / ${pct(s.below85 - s.below80)} / ${pct(s.below80)}`);
   }
   console.log(`\n候选 roleCalibration ${JSON.stringify(report.roleCalibration ?? {})} · 同批重跑 ${report.changedPlayers} 人次改分`);
   console.log(`参与拟合 ${report.fitMatchIds.length} 场 · 留出 ${report.holdout.matchIds.length} 场`);

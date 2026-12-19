@@ -176,7 +176,7 @@ test('递归扫描略过反馈 JSON，未核实样本仅参与逐局复盘与覆
   }
 });
 
-test('R1/R2 P1-11/P1-12 原生实盘面板凭本地摘要核验复现四元，外部自报字段文件无摘要记录不能进入拟合', async () => {
+test('R1/R2 P1-11/P1-12 原生实盘面板凭本地摘要核验复现十元，外部自报字段文件无摘要记录不能进入拟合', async () => {
   const collector = createSyntheticPanelCollector();
   await collector.handleGameflowPhase('Lobby');
   await collector.handleGameflowPhase('InProgress');
@@ -187,7 +187,7 @@ test('R1/R2 P1-11/P1-12 原生实盘面板凭本地摘要核验复现四元，�
   const live = processMatchSnapshot({ snapshot, config, consecutiveLossesBefore: 0, nowMs: 0 });
   assert.ok(live.ok);
   const liveCard = resolveArbitration(live.draft, { kind: 'useDefault' }, { nowMs: 0 });
-  assert.equal(liveCard.totalPoolYuan, 4);
+  assert.equal(liveCard.totalPoolYuan, 10);
 
   const exported = JSON.parse(createMatchExport(snapshot).content) as MatchSnapshot;
   assert.equal(exported.localVerifiedCapture, true);
@@ -205,6 +205,7 @@ test('R1/R2 P1-11/P1-12 原生实盘面板凭本地摘要核验复现四元，�
   const report = calibrateMatches([exported], { config, verifiedCaptures });
   assert.equal(report.counts.fit, 1);
   assert.equal(report.rows[0]?.v2.card.totalPoolYuan, liveCard.totalPoolYuan);
+  assert.deepEqual(report.replayStats.v2.filter(s => s.below80 > 0).map(s => s.role), ['TOP', 'JUNGLE']);
   assert.deepEqual(report.rows[0]?.v2.scored.scores.map((p) => p.normalizedScore), live.scored.scores.map((p) => p.normalizedScore));
 
   // 篡改内容后摘要不匹配，自动退回观察

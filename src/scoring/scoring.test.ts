@@ -332,20 +332,20 @@ test('阵亡频率在临界点按实际时长计算，明细显示临界点的�
   }
 });
 
-test('控制缺项可能跨过 70 分时不计费，阵亡扣分在两端都生效', () => {
+test('控制缺项可能跨过 80 分时不计费，阵亡扣分在两端都生效', () => {
   const { match, support } = damageSupportPanel();
   const trial = (crowdControlSeconds: number | null) => {
     support.stats.crowdControlSeconds = crowdControlSeconds;
     return scoreMatch(match, { allowStructuralPanelFallback: true });
   };
-  support.stats.deaths = 15;
-  assert.ok(trial(0).scores[4]!.normalizedScore < 70);
-  assert.ok(trial(120).scores[4]!.normalizedScore >= 70);
+  support.stats.deaths = 14;
+  assert.ok(trial(0).scores[4]!.normalizedScore < 80);
+  assert.ok(trial(120).scores[4]!.normalizedScore >= 80);
   const uncertain = trial(null);
   assert.equal(uncertain.billingEligibility?.eligible, false);
   assert.match(uncertain.billingEligibility!.reasons.join(' '), /缺项上下界/);
-  support.stats.deaths = 16;
-  assert.ok(trial(120).scores[4]!.normalizedScore < 70);
+  support.stats.deaths = 15;
+  assert.ok(trial(120).scores[4]!.normalizedScore < 80);
   assert.equal(trial(null).billingEligibility?.eligible, true);
 });
 
@@ -382,7 +382,7 @@ test('自动分 115 不收款，房主确认有效牺牲才可过线，撤销和
   support.stats.crowdControlSeconds = null;
   assert.equal(trial().scored.billingEligibility?.eligible, true);
   assert.equal(trial().lockedCard!.totalPoolYuan, 0);
-  assert.equal(trial(3).lockedCard!.totalPoolYuan, 2);
+  assert.equal(trial(3).lockedCard!.totalPoolYuan, 5);
 });
 
 test('频繁阵亡的限制与证据上下界共用，缺死亡不当零，不影响高光免死', () => {
@@ -477,7 +477,7 @@ test('V2 完整顺风五人全优 0 元，单人真划水出账而 1/4/21 好辅
   assert.ok(oneWeak.scored.scores.find((p) => p.role === 'UTILITY')!.normalizedScore >= 85);
 });
 
-test('V2 败局全员小劣免单，0/12 断层独自击穿 70 进入公审', () => {
+test('V2 败局全员小劣免单，0/12 的最低分进入公审', () => {
   const match = completeMatch(false);
   for (const p of match.players.filter((p) => p.teamId === 100)) {
     p.stats.damageToChampions! *= .88;
@@ -597,7 +597,7 @@ test('V2 抢龙免死需双方完整金钱帧，缺一人或时间帧超限均�
   assert.equal(rateRole(stale, 'JUNGLE').hasImmunity, false);
 });
 
-test('原 V1 反例可复现：删除敌辅四字段让中单从 85.2 跌到 78.2 付 2 元，V2 自动免单', () => {
+test('原 V1 反例可复现：删除敌辅四字段让中单从 85.2 跌到 78.2 付 5 元，V2 自动免单', () => {
   const original = cloneSample();
   original.timeline = null;
   original.winningTeamId = 100;
@@ -611,7 +611,7 @@ test('原 V1 反例可复现：删除敌辅四字段让中单从 85.2 跌到 78.
     config: AppConfigSchema.parse({}), consecutiveLossesBefore: 0,
   }), { kind: 'useDefault' });
   assert.ok(!oldBill(original).payments.some((p) => p.payer.playerId === mid.playerId));
-  assert.equal(oldBill(deleted).payments.find((p) => p.payer.playerId === mid.playerId)?.amountYuan, 2);
+  assert.equal(oldBill(deleted).payments.find((p) => p.payer.playerId === mid.playerId)?.amountYuan, 5);
   const safe = bill(deleted);
   assert.equal(safe.scored.billingEligibility?.eligible, false);
   assert.equal(safe.lockedCard?.totalPoolYuan, 0);
@@ -663,20 +663,20 @@ test('可靠 alive 帧确认队友提前复活时，不用复活估算误判孤�
   assert.ok(scoreMatch(match).highlights.some((h) => h.description.includes('脱节证据不足')));
 });
 
-test('P0-1 助攻辅 1/4/8 视野 83：删排眼降至 66.7 时不能错发 5 元，完整 70.0 发 2 元', () => {
+test('P0-1 助攻辅 1/4/12 视野 83，删排眼降至 76.7 时不能错发 5 元，完整 80.1 发 2 元', () => {
   const match = completeMatch();
   setStats(match, 'TOP', { assists: 16, damageToChampions: 48000, deaths: 1 });
-  setStats(match, 'BOTTOM', { kills: 11, assists: 10, deaths: 1, damageToChampions: 62000 });
-  const support = setStats(match, 'UTILITY', { kills: 1, deaths: 4, assists: 8, visionScore: 83,
+  setStats(match, 'BOTTOM', { kills: 15, assists: 10, deaths: 1, damageToChampions: 65000, turretDamage: 13000 });
+  const support = setStats(match, 'UTILITY', { kills: 1, deaths: 4, assists: 12, visionScore: 83,
     wardsKilled: 12, controlWardsBought: 0, crowdControlSeconds: 45, damageTaken: 18500,
     damageSelfMitigated: 900, damageToChampions: 1000,
   });
   rebuildFightTimeline(match);
-  assert.equal(rateRole(match, 'UTILITY').normalizedScore, 70);
+  assert.equal(rateRole(match, 'UTILITY').normalizedScore, 80.1);
   const full = resolveArbitration(bill(match), { kind: 'useDefault' });
   assert.equal(full.payments.find((p) => p.payer.playerId === support.playerId)?.amountYuan, 2);
   support.stats.wardsKilled = null;
-  assert.equal(rateRole(match, 'UTILITY').normalizedScore, 66.7);
+  assert.equal(rateRole(match, 'UTILITY').normalizedScore, 76.7);
   const missing = bill(match);
   assert.equal(missing.lockedCard?.totalPoolYuan, 0);
   assert.match(missing.lockedCard?.evidenceNotice ?? '', /缺项上下界/);
@@ -772,18 +772,25 @@ test('P1-1 30 分钟 23:15 胜局的 12k 单治疗、单护盾、各半保护等
   assert.equal(partial?.evidence, 'missing');
 });
 
-test('P0-1 删打野目标伤害从 70.5 降到 62.0，缺项门禁挡住误公审', () => {
+test('P0-1 删打野目标伤害从 80.7 降到 72.3，缺项门禁挡住误公审', () => {
   const match = completeMatch(false);
-  const jungle = setStats(match, 'JUNGLE', { kills: 0, deaths: 5, assists: 11, damageToChampions: 16000,
+  const jungle = setStats(match, 'JUNGLE', { kills: 5, deaths: 5, assists: 11, damageToChampions: 16000,
     damageDealtToObjectives: 50000, epicMonsterParticipation: 0, crowdControlSeconds: 20,
     visionScore: 38, damageTaken: 15000, damageSelfMitigated: 4000,
   });
   setStats(match, 'JUNGLE', { damageDealtToObjectives: 50000 }, 200);
   rebuildFightTimeline(match);
-  assert.equal(rateRole(match, 'JUNGLE').normalizedScore, 70.5);
+  assert.equal(rateRole(match, 'JUNGLE').normalizedScore, 80.7);
   assert.equal(bill(match).kind, 'effort');
+  const reviewed = scoreMatch(match, { reviews: new Map([
+    [jungle.playerId, { delta: -1, reason: '复核确认关键团开团时机失误' }],
+  ]) });
+  assert.equal(reviewed.scores[1]!.normalizedScore, 79.7);
+  const verdict = evaluateMatch({ matchId: match.matchId, won: false, scored: reviewed,
+    config: AppConfigSchema.parse({}), consecutiveLossesBefore: 0 });
+  assert.equal(verdict.request?.subject.playerId, jungle.playerId);
   jungle.stats.damageDealtToObjectives = null;
-  assert.equal(rateRole(match, 'JUNGLE').normalizedScore, 62);
+  assert.equal(rateRole(match, 'JUNGLE').normalizedScore, 72.3);
   const uncertain = bill(match);
   assert.equal(uncertain.request, null);
   assert.equal(uncertain.lockedCard?.totalPoolYuan, 0);

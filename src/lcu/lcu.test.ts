@@ -913,7 +913,7 @@ test('R1 P0-3 只返回事件或残缺帧时保留五杀证据并阻止计费', 
   }
 });
 
-test('R2 P0-3 主路径独有五杀且回退路径返回有效帧时，合并保留五杀免死并将奖池降为 2 元', async () => {
+test('R2 P0-3 主路径独有五杀且回退路径返回有效帧时，合并保留五杀免死并将奖池降为 5 元', async () => {
   const pentakillEvent = { type: 'CHAMPION_SPECIAL_KILL', timestamp: 900_000, killerId: 2, multiKillLength: 5 };
   const homeKills = [3, 3, 9, 8, 2];
   const enemyKills = [4, 5, 6, 8, 1];
@@ -962,10 +962,10 @@ test('R2 P0-3 主路径独有五杀且回退路径返回有效帧时，合并保
   });
   assert.ok(intake.ok);
   assert.equal(intake.scored.scores.find((player) => player.role === 'JUNGLE')?.hasImmunity, true);
-  assert.equal(resolveArbitration(intake.draft, { kind: 'useDefault' }, { nowMs: 0 }).totalPoolYuan, 2);
+  assert.equal(resolveArbitration(intake.draft, { kind: 'useDefault' }, { nowMs: 0 }).totalPoolYuan, 5);
 });
 
-test('R1 P0-4 赛后时间轴退避期间重回大厅，上一局核验批次与四元奖池保持有效', async () => {
+test('R1 P0-4 赛后时间轴退避期间重回大厅，上一局核验批次与十元奖池保持有效', async () => {
   let reachedRetry!: () => void;
   let releaseRetry!: () => void;
   const reached = new Promise<void>((resolve) => { reachedRetry = resolve; });
@@ -991,7 +991,7 @@ test('R1 P0-4 赛后时间轴退避期间重回大厅，上一局核验批次与
     snapshot: result!.snapshot!, config: AppConfigSchema.parse({}), consecutiveLossesBefore: 0, nowMs: 0,
   });
   assert.ok(intake.ok);
-  assert.equal(resolveArbitration(intake.draft, { kind: 'useDefault' }, { nowMs: 0 }).totalPoolYuan, 4);
+  assert.equal(resolveArbitration(intake.draft, { kind: 'useDefault' }, { nowMs: 0 }).totalPoolYuan, 10);
 });
 
 test('R1 P0-5 赛前成功读取空或不足五人的名单即撤销核验，暂时读取错误保留本批已知名单', async () => {

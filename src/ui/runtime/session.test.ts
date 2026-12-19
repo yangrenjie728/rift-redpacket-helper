@@ -138,7 +138,7 @@ test('双方任一队位置未齐时隐藏所有估分，房主确认后用同�
   assert.ok(fixed.ok);
   assert.equal(fixed.scored.billingEligibility?.roleConflict, false);
   assert.deepEqual(fixed.scored.scores, expected.scored.scores);
-  assert.equal(fixed.draft.lockedCard?.totalPoolYuan, 4);
+  assert.equal(fixed.draft.lockedCard?.totalPoolYuan, 10);
   assert.match(fixed.draft.lockedCard?.panelNote ?? '', /已确认双方分路/);
   assert.deepEqual(snapshot, before);
   const props = { snapshot, scored: fixed.scored, card: fixed.draft.lockedCard! };
@@ -612,7 +612,7 @@ test('带飞局直接锁单，两场付款人独立，不创建投票也不允�
     assert.equal(authorizeHostDecision(null, draft, { kind: 'unanimousApproval' }, 1100), false);
     assert.equal(finalizeActiveRound(round, { kind: 'useDefault' }, true), round);
     assert.equal(round.card?.payments[0]?.payer.playerId, payer);
-    assert.equal(round.card?.totalPoolYuan, 2);
+    assert.equal(round.card?.totalPoolYuan, 5);
     assert.equal(renderToStaticMarkup(createElement(ArbitrationCard, {
       round, vote: null, allowHost: true, onDecide() {},
     })), '');
@@ -685,14 +685,14 @@ test('已核实实时面板可以结构性降级，未核实的实时快照及�
   assert.equal(processMatchSnapshot({ snapshot: asJsonReplay(snapshot), config, consecutiveLossesBefore: 0, mode: 'live' }).ok, false);
 });
 
-test('R1 P0-2 ¥4 面板局的单边保护或任一对手核心字段缺失时拦为 ¥0', () => {
+test('R1 P0-2 ¥10 面板局的单边保护或任一对手核心字段缺失时拦为 ¥0', () => {
   const config = AppConfigSchema.parse({});
   const snapshot = createSyntheticPanelSnapshot();
   const start = (match: MatchSnapshot, mode: 'live' | 'replay' = 'live') =>
     processMatchSnapshot({ snapshot: match, config, consecutiveLossesBefore: 0, mode, nowMs: 0 });
   const valid = start(snapshot);
   assert.ok(valid.ok);
-  assert.equal(resolveArbitration(valid.draft, { kind: 'useDefault' }, { nowMs: 0 }).totalPoolYuan, 4);
+  assert.equal(resolveArbitration(valid.draft, { kind: 'useDefault' }, { nowMs: 0 }).totalPoolYuan, 10);
 
   const protections = [
     (copy: MatchSnapshot) => copy.players.filter((p) => p.teamId === copy.ourTeamId)

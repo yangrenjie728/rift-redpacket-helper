@@ -1,3 +1,4 @@
+import { BREAKTHROUGH_BELOW, PAYER_BELOW, RECEIVER_ABOVE, scoreBand } from '../billing/bands';
 import { compareCulprit, evaluateMatch, resolveArbitration } from '../billing/rules';
 import {
   AppConfigSchema, ROLES, type AppConfig, type CalibrationMetric, type MatchPlayer, type MatchSnapshot,
@@ -278,8 +279,6 @@ function rankBounds(values: RatedPlayer[], won: boolean): [number, number][] {
 function point(p: RatedPlayer, index: 0 | 1 | 2): Point {
   return { raw: p.raw[index], absolute: p.absolute[index], allowance: gainAllowance(p.assessment.risk) };
 }
-const payerTier = (score: number) => score >= 85 ? 0 : score >= 70 ? 1 : 2;
-
 function settlementMayChange(
   bounds: Bounds[], scores: PlayerScore[], won: boolean, draft: ReturnType<typeof evaluateMatch>,
 ): boolean {
@@ -288,19 +287,19 @@ function settlementMayChange(
   const eligible = entries.filter(({ score }) => !score.hasImmunity);
 
   if (won) {
-    const receivers = entries.filter(({ bound }) => bound[1] > 115);
-    if (!eligible.some(({ score, bound }) => bound[0] < 85 &&
+    const receivers = entries.filter(({ bound }) => bound[1] > RECEIVER_ABOVE);
+    if (!eligible.some(({ score, bound }) => bound[0] < PAYER_BELOW &&
         receivers.some((receiver) => receiver.score !== score))) return false;
 
-    if (entries.some(({ bound }) => bound[0] <= 115 && bound[1] > 115)) return true;
-    return eligible.some(({ bound }) => payerTier(bound[0]) !== payerTier(bound[1]));
+    if (entries.some(({ bound }) => bound[0] <= RECEIVER_ABOVE && bound[1] > RECEIVER_ABOVE)) return true;
+    return eligible.some(({ bound }) => scoreBand(bound[0]).payment !== scoreBand(bound[1]).payment);
   }
 
-  const possibleLow = eligible.filter(({ bound }) => bound[0] < 70);
-  const lowAtPoint = eligible.filter(({ score }) => score.normalizedScore < 70)
+  const possibleLow = eligible.filter(({ bound }) => bound[0] < BREAKTHROUGH_BELOW);
+  const lowAtPoint = eligible.filter(({ score }) => score.normalizedScore < BREAKTHROUGH_BELOW)
     .sort((a, b) => compareCulprit(a.score, b.score))[0];
   if (lowAtPoint) {
-    return lowAtPoint.bound[1] >= 70 ||
+    return lowAtPoint.bound[1] >= BREAKTHROUGH_BELOW ||
       possibleLow.some((other) => other !== lowAtPoint && other.bound[0] <= lowAtPoint.bound[1]);
   }
 
@@ -308,7 +307,7 @@ function settlementMayChange(
     .sort((a, b) => a.score.isolatedDeathAtMs! - b.score.isolatedDeathAtMs! || compareCulprit(a.score, b.score));
   const first = isolated[0];
   if (!first) return possibleLow.length > 0;
-  if (first.bound[0] <= 115 && first.bound[1] > 115) return true;
+  if (first.bound[0] <= RECEIVER_ABOVE && first.bound[1] > RECEIVER_ABOVE) return true;
   if (possibleLow.some((other) => other !== first || draft.kind !== 'atonement')) return true;
   return isolated.slice(1).some((other) => other.score.isolatedDeathAtMs === first.score.isolatedDeathAtMs &&
     other.bound[0] <= first.bound[1]);

@@ -132,7 +132,7 @@ export function normalizeTeamScores(rawScores: number[]): number[] {
   const mean = rawScores.reduce((sum, v) => sum + v, 0) / rawScores.length;
   const centered = rawScores.map((v) => v - mean);
 
-  // 将对位优势差平滑映射至合理分差区间（单人偏离约在 ±38 内，既能拉开 >115 / <70，又防极端塌缩）。
+  // 将对位优势差平滑映射至合理分差区间（单人偏离约在 ±38 内，保留高低分差，避免极端塌缩）。
   const softMapped = centered.map((delta) => 38 * Math.tanh(delta * 1.45));
   const mappedMean = softMapped.reduce((sum, v) => sum + v, 0) / softMapped.length;
   const exact = softMapped.map((v) => 100 + (v - mappedMean));

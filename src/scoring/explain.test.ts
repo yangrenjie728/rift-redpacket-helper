@@ -75,7 +75,8 @@ test('未配 KOOK 时遵守自动复制开关，锁单和手动的微信内容�
     assert.equal(r.manualCopyText, wechatReport(card, { round: 3 }));
   }
   assert.deepEqual(copied, [wechatReport(card, { round: 3 })]);
-  assert.equal(card.totalPoolYuan, 4);
+  assert.equal(card.totalPoolYuan, 7);
+  assert.deepEqual(card.payments.map(p => p.amountYuan).sort(), [2, 5]);
   assert.ok(copied[0]!.includes('第3局'));
   assert.doesNotMatch(copied[0]!, /mock-player|playerId|undefined|NaN/);
 });

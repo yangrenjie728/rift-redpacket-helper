@@ -1,4 +1,5 @@
 import { resolveArbitration, type BillingDraft } from '../billing';
+import { BREAKTHROUGH_BELOW, PAYER_BELOW, RECEIVER_ABOVE } from '../billing/bands';
 import { scoreHighlights } from '../scoring/explain';
 import { formatMatchClock } from '../scoring/timeline';
 import { playerDisplayName, type MatchPlayerRef, type PlayerScore, type VerdictCard } from '../shared';
@@ -49,13 +50,13 @@ function reasonFor(card: VerdictCard) {
   if (card.kind === 'peaceful' && card.scoreBoard?.length === 5) {
     const scores = card.scoreBoard;
     const highest = Math.max(...scores.map(p => p.normalizedScore));
-    if (highest <= 115) return `最高 ${highest.toFixed(1)} 分，没人超过 115 分收款线`;
-    if (scores.every(p => p.normalizedScore >= 85)) return '没人低于 85 分付款线';
-    if (scores.every(p => p.normalizedScore >= 85 || p.hasImmunity)) return '低于 85 分的队友均已高光免死';
+    if (highest <= RECEIVER_ABOVE) return `最高 ${highest.toFixed(1)} 分，没人超过 ${RECEIVER_ABOVE} 分收款线`;
+    if (scores.every(p => p.normalizedScore >= PAYER_BELOW)) return `没人低于 ${PAYER_BELOW} 分付款线`;
+    if (scores.every(p => p.normalizedScore >= PAYER_BELOW || p.hasImmunity)) return `低于 ${PAYER_BELOW} 分的队友均已高光免死`;
   }
   if (!card.payments.length) return truncate(card.summary, 90);
   if (card.kind === 'atonement' || card.kind === 'offset') return '其余 4 人全票通过';
-  if (card.kind === 'carry') return '低于 85 分按档计费，超过 115 分可抢';
+  if (card.kind === 'carry') return `低于 ${BREAKTHROUGH_BELOW} 分为突破口，${BREAKTHROUGH_BELOW} 至不足 ${PAYER_BELOW} 分为微躺，超过 ${RECEIVER_ABOVE} 分可抢`;
   return '';
 }
 
@@ -89,7 +90,7 @@ export function wechatBallot(draft: BillingDraft, round: number): string {
   const scores = card.scoreBoard ?? draft.scored.scores;
   const lines = [`第${round}局 · ${result(card)} · 待定，先别发包`, `${deadline} 截止，房主按群里回复记录`];
   const subject = scores.find(p => p.playerId === request.subject.playerId);
-  const why = subject && subject.normalizedScore < 70 ? '低于 70 分'
+  const why = subject && subject.normalizedScore < BREAKTHROUGH_BELOW ? `低于 ${BREAKTHROUGH_BELOW} 分`
     : subject?.isolatedDeathAtMs != null ? `${formatMatchClock(subject.isolatedDeathAtMs)} 孤身脱节阵亡` : '';
   const immune = request.verdict === 'offset' ? scores.filter(p => p.hasImmunity) : [];
   lines.push(

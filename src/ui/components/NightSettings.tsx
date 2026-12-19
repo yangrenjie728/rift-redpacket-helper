@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { AppConfigSchema, NightAmountsSchema, type AppConfig, type MatchPlayerRef, type NightAmounts } from '../../shared';
+import { BAND_SUMMARY } from '../../billing/bands';
 import { SCENARIOS } from '../mock/adapter';
 
 const amountLabels = {
@@ -140,6 +141,8 @@ export function NightSettings({ config, locked, players, openingReady, kook, tok
     <h1>规则与连接</h1>
     {locked && <div className="banner amber" role="status">{review?.pending ? '复核' : '仲裁'}进行中，配置已锁定</div>}
     <section className="card"><h2>今晚金额档位</h2>
+      <p className="fine-print">{BAND_SUMMARY}</p>
+      <p className="fine-print">败局优先公审未免死的最低分突破口，其次看终局孤身脱节。其余 4 人须在 5 分钟内全票同意才发包。</p>
       <AmountEditor amounts={config.amounts} disabled={locked} showPresets onApply={(amounts) => onApply({ ...config, amounts })} />
     </section>
     <section className="card"><h2>玩法开关</h2>
@@ -152,7 +155,7 @@ export function NightSettings({ config, locked, players, openingReady, kook, tok
       <details className="method">
         <summary>频繁阵亡和输出辅助怎么算？</summary>
         <p>每 10 分钟阵亡超过 3 次后递进扣分，达到 4 次时自动分最高 115。坦克前排、开团硬辅、节奏工具野的两条线分别为 3.5 和 4.5 次。短于 20 分钟的对局按 20 分钟折算这两条线。</p>
-        <p>输出辅助的伤害占比与伤害转化合计占 9.8%，更看重视野、控制与参团。公审线仍为低于 70 分。</p>
+        <p>输出辅助的伤害占比与伤害转化合计占 9.8%，更看重视野、控制与参团。</p>
         <p>分线任务单独比较同位置的完成时间。相差 30 秒内不计分，差 3 分 30 秒达到上限，单项最多约 4 分。物品变化要经房主核实，时间缺失不补零。前期经济差、经验差和阵亡地点可在个人明细核对。</p>
         <p>如果阵亡换来了关键收益，在赛后复核中补充时间、行动和结果。房主确认的 AI 调整在自动分后生效，每人最多 ±15 分。</p>
       </details>

@@ -24,7 +24,7 @@ function draft(values: number[], won = true, edit?: (scored: ScoredMatch) => voi
 }
 
 test('微信短报区分同名的付款人与收款人，按人写总额、包数、限抢名单', () => {
-  const d = draft([78, 126, 118, 110, 68]);
+  const d = draft([80, 126, 118, 108, 68]);
   const full = wechatReport(resolveArbitration(d, { kind: 'useDefault' }), { round: 3 });
   assert.match(full, /^第3局 · 胜局 · 共10元/);
   assert.match(full, /上单 小鱼 发2元（2个包），仅打野 小鱼、白鲸能抢/);
@@ -36,7 +36,7 @@ test('微信短报区分同名的付款人与收款人，按人写总额、包�
 
 test('模拟结果首行明确不发包，五个人的加扣分与桌面取自同一份明细', () => {
   const scored = scoreMatch(structuredClone(sample) as MatchSnapshot, { version: 'v2' });
-  const card = resolveArbitration(draft([78, 126, 118, 110, 68]), { kind: 'useDefault' });
+  const card = resolveArbitration(draft([80, 126, 118, 108, 68]), { kind: 'useDefault' });
   for (const mode of ['replay', 'scenario'] as const) {
     const report = wechatReport(card, { mode });
     assert.match(report, /^【(离线复盘|演练) · 仅供参考，不发包】/);
@@ -79,9 +79,9 @@ test('败局投票跨午夜沿用原截止时间', () => {
 });
 
 test('四票问询写明当事人、低分或脱节时间、未全票免单，复用高光免死后的安慰包人数', () => {
-  const low = draft([65, 125, 110, 100, 100], false);
+  const low = draft([79.9, 120.1, 100, 100, 100], false);
   const vote = wechatBallot(low, 2);
-  assert.match(vote, /上单 小鱼 65.0分\n低于 70 分/);
+  assert.match(vote, /上单 小鱼 79\.9分\n低于 80 分/);
   assert.match(vote, /上单 小鱼 不投票.*其他 4 人/);
   assert.match(vote, /4\/4 全票.*共5元.*未全票.*0 元免单/);
   assert.match(vote, /5元（4个包）/);
@@ -100,7 +100,7 @@ test('四票问询写明当事人、低分或脱节时间、未全票免单，�
 });
 
 test('全票后也不产生付款时，问询说明是本档零元还是四人免死', () => {
-  const low = draft([65, 125, 110, 100, 100], false);
+  const low = draft([79.9, 120.1, 100, 100, 100], false);
   low.config.amounts.atonementYuan = 0;
   assert.match(wechatBallot(low, 1), /即使全票也不发包（本档为 0 元）/);
   const protectedTeam = draft([95, 125, 90, 90, 100], false, s => {
@@ -113,7 +113,7 @@ test('全票后也不产生付款时，问询说明是本档零元还是四人�
 });
 
 test('两名同名同金额付款人按分路发包，账单直接锁定', () => {
-  const d = draft([78, 80, 132, 110, 100]);
+  const d = draft([84, 80, 132, 104, 100]);
   assert.equal(d.request, null);
   const card = d.lockedCard!;
   assert.deepEqual(card.payments.map(p => p.payer.displayName), ['上单 小鱼', '打野 小鱼']);
@@ -126,10 +126,10 @@ test('自定义零元档不发包，所有付款均为零时直接免单', () =>
     matchId: 'test', config: AppConfigSchema.parse({ amounts: { lightYuan: 0 } }),
     won: true, scored: draft(values).scored, consecutiveLossesBefore: 0, nowMs,
   });
-  const mixed = withZeroLight([78, 65, 132, 115, 110]);
+  const mixed = withZeroLight([80, 78, 132, 110, 100]);
   assert.equal(mixed.request, null);
   assert.deepEqual(mixed.lockedCard!.payments.map(p => p.payer.playerId), ['secret-1']);
-  const zero = withZeroLight([78, 80, 132, 110, 100]);
+  const zero = withZeroLight([84, 80, 132, 104, 100]);
   assert.equal(zero.request, null);
   assert.match(wechatReport(zero.lockedCard!), /0元免单\n.*档位为 0 元/);
 });

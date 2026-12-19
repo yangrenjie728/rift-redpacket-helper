@@ -1,4 +1,5 @@
 import { championLabel, distinguishPlayer } from '../shared';
+import { BREAKTHROUGH_BELOW, RECEIVER_ABOVE, scoreBand } from './bands';
 import type {
   AppConfig,
   ArbitrationDecision,
@@ -105,20 +106,16 @@ function computeCarryPayments(
   scores: PlayerScore[],
   config: Pick<AppConfig, 'amounts' | 'features'>,
 ): RedPacketInstruction[] {
-  const recipients = scores.filter((p) => p.normalizedScore > 115).map(p => toRef(p, scores));
-  const payers = scores.filter((p) => p.normalizedScore < 85 && !isImmune(p, config.features));
-  if (recipients.length === 0 || payers.length === 0) return [];
-  return payers
-    .map((payer) => ({
-      payer: toRef(payer, scores),
-      eligibleRecipients: recipients,
-      amountYuan:
-        payer.normalizedScore < 70
-          ? config.amounts.heavyYuan
-          : config.amounts.lightYuan,
-      packetCount: recipients.length,
-    }))
-    .filter((item) => item.amountYuan > 0);
+  const recipients = scores.filter((p) => p.normalizedScore > RECEIVER_ABOVE).map(p => toRef(p, scores));
+  if (!recipients.length) return [];
+  return scores.flatMap(payer => {
+    const { payment } = scoreBand(payer.normalizedScore);
+    if (!payment || !config.amounts[payment] || isImmune(payer, config.features)) return [];
+    return [{
+      payer: toRef(payer, scores), eligibleRecipients: recipients,
+      amountYuan: config.amounts[payment], packetCount: recipients.length,
+    }];
+  });
 }
 
 function buildFinalCard(
@@ -143,12 +140,12 @@ function buildFinalCard(
   } else if (kind === 'peaceful') {
     const ranked = [...scored.scores].sort(compareMvp);
     const highest = ranked[0];
-    const payers = ranked.filter((p) => p.normalizedScore < 85 && !isImmune(p, config.features));
-    summary = highest && highest.normalizedScore <= 115 && payers.length
-      ? `${payers.map((p) => `${p.champion ? championLabel(p.champion) : p.displayName} ${p.normalizedScore.toFixed(1)} 进${p.normalizedScore < 70 ? '突破口' : '微躺'}线`).join('、')}，全队最高 ${highest.normalizedScore.toFixed(1)} 未越过 115 分收款线。缺收款侧，按「缺一侧即归零」全员 0 元免单。`
+    const payers = ranked.filter((p) => scoreBand(p.normalizedScore).payment && !isImmune(p, config.features));
+    summary = highest && highest.normalizedScore <= RECEIVER_ABOVE && payers.length
+      ? `${payers.map((p) => `${p.champion ? championLabel(p.champion) : p.displayName} ${p.normalizedScore.toFixed(1)} 进${scoreBand(p.normalizedScore).label}线`).join('、')}，全队最高 ${highest.normalizedScore.toFixed(1)} 未越过 ${RECEIVER_ABOVE} 分收款线。缺收款侧，按「缺一侧即归零」全员 0 元免单。`
       : '胜局且缺收款或付款任一侧（或全员安全区/免死），按「缺一侧即归零」判定全员 0 元免单。';
   } else if (kind === 'effort') {
-    summary = '败局无 <70 分突破口也无终局孤身脱节争议，全员 0 元免单，直接下一把。';
+    summary = `败局没有低于 ${BREAKTHROUGH_BELOW} 分且需公审的队友，也没有终局孤身脱节争议，全员 0 元免单。`;
   } else if (kind === 'carry') {
     payments = computeCarryPayments(scored.scores, config);
     summary = payments.length === 0
@@ -256,8 +253,8 @@ export function evaluateMatch(input: EvaluateMatchInput): BillingDraft {
 
   // 2. 胜局：全员 Diff vs 带飞局
   if (won) {
-    const hasRecipient = scored.scores.some((p) => p.normalizedScore > 115);
-    const hasPayer = scored.scores.some((p) => p.normalizedScore < 85 && !isImmune(p, config.features));
+    const hasRecipient = scored.scores.some((p) => p.normalizedScore > RECEIVER_ABOVE);
+    const hasPayer = scored.scores.some((p) => scoreBand(p.normalizedScore).payment && !isImmune(p, config.features));
     const draft: BillingDraft = {
       matchId, won, kind: hasRecipient && hasPayer ? 'carry' : 'peaceful',
       scored, config, request: null, deadlineMs: null, lockedCard: null,
@@ -267,9 +264,9 @@ export function evaluateMatch(input: EvaluateMatchInput): BillingDraft {
     return draft;
   }
 
-  // 3. 败局优先级铁律：全场 <70 分突破口 > 终局孤身脱节（每局最多 1 次表决）
+  // 3. 败局先取未免死的最低分突破口，再查终局孤身脱节，每局最多一次表决。
   const lowScorers = scored.scores
-    .filter((p) => p.normalizedScore < 70 && !isImmune(p, config.features))
+    .filter((p) => p.normalizedScore < BREAKTHROUGH_BELOW && !isImmune(p, config.features))
     .sort(compareCulprit);
 
   if (lowScorers.length > 0) {
@@ -296,7 +293,7 @@ export function evaluateMatch(input: EvaluateMatchInput): BillingDraft {
     const culpritScore = isolatedPlayers[0]!;
     const culprit = toRef(culpritScore, scored.scores);
     const kind: 'offset' | 'atonement' =
-      culpritScore.normalizedScore > 115 ? 'offset' : 'atonement';
+      culpritScore.normalizedScore > RECEIVER_ABOVE ? 'offset' : 'atonement';
     return {
       matchId,
       won,

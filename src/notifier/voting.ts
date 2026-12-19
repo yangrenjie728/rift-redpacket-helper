@@ -1,3 +1,4 @@
+import { BREAKTHROUGH_BELOW } from '../billing/bands';
 import { consolationPlan, withBillingImmunity } from '../billing/rules';
 import { playerDisplayName } from '../shared';
 /**
@@ -241,9 +242,9 @@ export function createVotingSession(
   lines.push(`${playerDisplayName(request.subject.displayName)} 是当事人，其他 4 人各投一票，投完不能改。`);
   const subjectScore = scored?.scores.find((p) => p.playerId === request.subject.playerId);
   if (subjectScore) {
-    const trigger = subjectScore.normalizedScore < 70 ? '归一化分低于 70' : '终局孤身脱节';
-    const evidence = subjectScore.reasons?.find((r) => r.includes(
-      subjectScore.normalizedScore < 70 ? '扣分' : '脱节'));
+    const low = subjectScore.normalizedScore < BREAKTHROUGH_BELOW;
+    const trigger = low ? `最终分低于 ${BREAKTHROUGH_BELOW} 分` : '终局孤身脱节';
+    const evidence = subjectScore.reasons?.find((r) => r.includes(low ? '扣分' : '脱节'));
     lines.push(`触发规则 · ${trigger}${evidence ? ` · ${evidence}` : ''}`);
   }
   let zeroPool = false;
