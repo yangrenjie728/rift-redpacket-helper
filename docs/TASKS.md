@@ -32,6 +32,7 @@
 | **T11** | 赛后保护数据补录和胜局直接结算 | 采集、评分、账单、通知、UI、Tauri、共享契约 | T10 | `DONE` | Kristian-ssage / Codex | [a225638](https://github.com/yangrenjie728/rift-redpacket-helper/commit/a2256388d53db2e90519dfe551e730a6f6775531) · 2026-12-12 15:50 | [赛后补录](../src/ui/components/ProtectionReview.tsx)、[截图核验](../src-tauri/src/protection.rs)、[胜局结算](../src/billing/rules.ts)。 |
 | **T12** | 正式赛后分路确认与错位评分修复 | 评分、UI、共享契约、战报展示、相关测试与说明、窗口标识 | T11 | `DONE` | Kristian-ssage / Codex | [e6c2927](https://github.com/yangrenjie728/rift-redpacket-helper/commit/e6c2927308965afcfffdc21c82d9f3ed8668584c) · 2026-12-19 00:35 | [分路识别](../src/scoring/roles.ts)、[双方分路复核](../src/ui/components/RolePicker.tsx)、[本局确认校验](../src/ui/runtime/role-review.ts)。重算与结算分开，保留原公审线、锁单和五排校验。 |
 | **T13** | 高频阵亡、输出辅助评分和有效牺牲复核 | 评分、共享契约、UI、战报展示、桌面 AI 提示、相关测试与说明 | T12 | `DONE` | Kristian-ssage / Codex | [8efb39d](https://github.com/yangrenjie728/rift-redpacket-helper/commit/8efb39d1be6bb7448c036e8723815d1fc9ce1dce) · 2026-12-19 02:13 | [阵亡频率](../src/scoring/death-risk.ts)、[输出辅助权重](../src/scoring/weights.ts)、[有效牺牲复核](../src/ui/components/PlayReview.tsx)、[评分说明](../README.md#高频阵亡与有效牺牲)。保留原公审线、金额和锁单规则。 |
+| **T14** | 选人接入、局中往局导航、分线任务和回放复核 | 采集与只读桥接、共享契约、评分、界面、本机复盘、AI、相关测试与说明 | T13 | `IN_PROGRESS` | Kristian-ssage / Codex | `feat/T14-lane-history` · 2026-12-19 17:04 | 选人时接入并核实五排，局中本地查看往局与返回首页，核对分线任务和对线证据，支持赛后录像辅助复核。保留公审线和只读边界。 |
 
 ---
 
