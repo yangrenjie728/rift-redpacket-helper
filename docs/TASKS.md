@@ -34,6 +34,7 @@
 | **T13** | 高频阵亡、输出辅助评分和有效牺牲复核 | 评分、共享契约、UI、战报展示、桌面 AI 提示、相关测试与说明 | T12 | `DONE` | Kristian-ssage / Codex | [8efb39d](https://github.com/yangrenjie728/rift-redpacket-helper/commit/8efb39d1be6bb7448c036e8723815d1fc9ce1dce) · 2026-12-19 02:13 | [阵亡频率](../src/scoring/death-risk.ts)、[输出辅助权重](../src/scoring/weights.ts)、[有效牺牲复核](../src/ui/components/PlayReview.tsx)、[评分说明](../README.md#高频阵亡与有效牺牲)。保留原公审线、金额和锁单规则。 |
 | **T14** | 选人接入、局中往局导航、分线任务和回放复核 | 采集与只读桥接、共享契约、评分、界面、本机复盘、AI、相关测试与说明 | T13 | `DONE` | Kristian-ssage / Codex | [f2320af](https://github.com/yangrenjie728/rift-redpacket-helper/commit/f2320afd17563e70497172919007b8e0e47f34b1) · 2026-12-19 18:30 | [选人接入](../src/lcu/collector.ts)、[往局导航](../src/ui/components/History.tsx)、[分线任务](../src/scoring/laning.ts)、[回放取帧](../src/ui/components/ReplayClip.tsx)、[桌面回归](../scripts/desktop-smoke.mjs)。保留原公审线、五排校验和只读边界。 |
 | **T15** | 评分示例与演练返回导航 | `src/ui/` 导航及样式、`scripts/desktop-smoke.mjs`、使用说明 | T14 | `DONE` | Kristian-ssage / Codex | [1f77014](https://github.com/yangrenjie728/rift-redpacket-helper/commit/1f770141f809fa4300483715adf0bdb32567c4d9) · 2026-12-19 19:38 | [返回入口](../src/ui/components/MatchControls.tsx)、[导航与焦点](../src/ui/App.tsx)、[演练列表](../src/ui/components/NightSettings.tsx)、[界面回归](../scripts/desktop-smoke.mjs)、[使用说明](../README.md#从示例返回)。 |
+| **T16** | 胜败局统一低于 80 分为突破口 | 结算、评分证据校验、通知、桌面、分档统计、相关测试与说明 | T15 | `IN_PROGRESS` | Kristian-ssage / Codex | `feat/T16-breakthrough-80` · 2026-12-19 20:05 | 胜局 80 至不足 85 分仍为微躺，败局按低于 80 分优先公审。保留评分权重、金额、免死、全票和熔断。 |
 
 ---
 
